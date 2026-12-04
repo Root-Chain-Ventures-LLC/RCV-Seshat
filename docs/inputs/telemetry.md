@@ -51,7 +51,7 @@ runs a dial-out listener publishes its own port (`compose.edge.yaml` has the lin
 The settings live in the store (key `inputs.telemetry`); no migration is involved. Target
 passwords and client keys are sealed with `SESHAT_SECRET_KEY` (the facility SNMPv3 passphrases use),
 never returned by the API (`password_set` / `tls_key_set` say that one exists) and never written to
-the audit log. On update an empty password keeps the stored one; `clear_password` removes it.
+the audit log. On update an empty password keeps the stored one while the target's address is unchanged; `clear_password` removes it. A target saved with another address (a harmless rewrite such as another case, a trailing dot, IPv6 brackets or the default port written out does not count), another protocol, TLS switched off, certificate verification switched off, another CA bundle or server name, or `insecure` turned on keeps neither its password nor its client key (the answer lists `secrets_dropped`): enter them again. Turning TLS or verification on keeps them. The protection applies once every node runs this release.
 
 ## Dial-in targets
 

@@ -120,6 +120,26 @@ A destination has a `type` and the following common settings. Names are lower-ca
 **Secrets** are accepted in `secrets` on create and update, sealed with AES-256-GCM under
 `SESHAT_SECRET_KEY` (the same facility as SNMPv3 passphrases) and returned only as `secrets_set`
 (the names). On update, secrets you do not mention are kept and an empty value removes one.
+**A stored secret stays with its address**: when an update points the destination at another type, host,
+port, scheme or URL user (or adds another server to a list), nothing stored follows it. The secrets you
+name in that request are kept, the others are dropped (the answer lists `secrets_dropped`, and the audit
+entry `destination.update` does too), and a `***` header or URL value is refused with a field error
+because there is nothing stored behind it any more; enter them again. The same applies to the same
+address over a **weaker transport**: TLS switched off, certificate verification switched off, another
+CA bundle or server name, a Kafka SASL mechanism changed to `plain` without TLS, a syslog or relay
+protocol changed to a weaker one (tls, then tcp, then udp), an SNMP trap destination moved from v3 to v2c.
+Switching to a stronger transport keeps the secrets. The names in `secrets_dropped` include sealed
+header values (`header X-Api-Key`) and a password or token inside a settings URL (`url password`).
+The protection applies once every node of a cluster runs this release: an older node in a mixed
+cluster still keeps the secret on an address change.
+
+**What this covers.** Connectors (token, auth value, URL credentials), output destinations (named
+secrets, header values, URL credentials) and streaming-telemetry targets (password, client key) follow
+this rule, as do the SNMP polling communities (see the device knowledge base guide). Already strict: alert
+channels, single sign-on settings and the Device Tracker API sources. Not a disclosed credential: the
+integration-event webhook signing secret follows its URL (it signs deliveries rather than being disclosed to the receiver), and the cluster
+BGP MD5 key is never transmitted. Known limit: a connector URL template with the device address in the host
+sends its credential to every address looked up (see the HTTP connector).
 Changing `SESHAT_SECRET_KEY` makes stored secrets unreadable; the destination then shows as invalid
 until you set them again.
 

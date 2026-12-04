@@ -196,6 +196,7 @@ response. Requires an authenticated session or API token. Every call is audited 
 | `location.trace[]` | array | no | Inventory trace from the port outwards: `{ "kind", "label", "device"?, "location"?, "source"? }`. Hops without `source` come from the port description (the interface alias). Hops with `"source": "netbox"` come from the inventory's cable trace (below): `kind` is `front_port`, `rear_port`, `patch_panel`, `interface` or `circuit`, `label` the port name, `device` the device it is on (a patch panel), `location` its room and rack (`Room 214 / Rack R3`). A PPPoE circuit adds `{ "kind": "session", "label": <Acct-Session-Id> }` |
 | `location.since` | timestamp | yes | Start of the current interval |
 | `location.observed_at` etc. | provenance set | yes | See conventions |
+| `locations[]` | array | no | Every open wired location of the device, the one in `location` first (the newest confirmed), each with the shape of `location`. Present only when there are two or more: with the tracker setting `locations_per_vlan` a device seen in several VLANs at once (a router or hypervisor interface) has one location per VLAN, and `location` alone alternates between them as they are confirmed. Additive; absent for the usual single location |
 | `l3.ips[]` | array | yes (may be empty) | One entry per currently known IP |
 | `l3.ips[].ip`, `.vrf` | string | yes | |
 | `l3.ips[].gateway` | string | no | |

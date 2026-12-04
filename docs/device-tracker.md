@@ -39,7 +39,7 @@ syslog and traps also extract tracker facts as the events go by, so a location c
 instead of minutes. See [event-driven sightings](#event-driven-sightings).
 
 The current location of a MAC is the open location or wireless interval that was confirmed most
-recently. A port that has a switch or router behind it is never a location (next section).
+recently (a MAC in several VLANs can have one open location per VLAN, see [Locations per VLAN](#locations-per-vlan)). A port that has a switch or router behind it is never a location (next section).
 
 ### Address bindings: one view per reporting device
 
@@ -54,6 +54,15 @@ observation of another MAC closes the open bindings of the first, whichever devi
 (written by such a source, or before the device was recorded) is **adopted** by the first device whose ARP table reports the same
 MAC, and closed when a device reports another MAC for the address. A lookup of an IP therefore returns every current holder,
 each with its device; where one answer is needed the newest confirmation wins, then the highest interval id.
+
+**Entry types.** Where a device reports the type of an ARP/ND entry (`ipNetToPhysicalType`, `ipNetToMediaType`: other, invalid,
+dynamic, static, local) the poller sends it with the binding. An entry of type **local** is an address the device itself holds
+(an interface or gateway address): it answers with the device's own MAC, and no host is there, so it is not a binding. It is
+dropped and counted (`local_arp` in the poll report of the server's own poller, `obs_arp_local` in
+`seshat_tracker_edge_poll_refused_total` for a poll an edge ran). A **static** entry is kept like a dynamic one. An entry with no
+type (a device that does not report it, an edge of an earlier release) is handled as before. The standard collectors read only
+dynamic, static and other entries, so a local entry is already left out where the device reports the type; the rule catches
+a collector (a vendor or custom pack) that does read them.
 
 ### Why uplinks are excluded
 
@@ -80,6 +89,15 @@ switch case.
 A MAC that appears on several non-uplink ports in one poll is placed on the lowest ifIndex, so the
 choice is stable between polls and never flaps.
 
+**Port-channels (LAGs).** LLDP and CDP are seen on the physical members of a port-channel, nothing is
+advertised on the port-channel interface itself, and the forwarding table learns the MACs on the
+port-channel. The poller therefore does **not** decide what a port-channel is: it emits the entries
+learned on it as for any port, and reports to the server which interfaces are members of which
+port-channel and which members have a neighbour (membership from the IEEE8023-LAG-MIB
+`dot3adAggPortAttachedAggID`, or `ifStackTable` where a device lacks it, by the standard `lag-members`
+collector; it never makes a poll partial). The neighbour rule of an edge is looser than the server's
+(a hypervisor bond or a Linux bridge advertises `bridge`), so the decision is the server's, below.
+
 ### Uplinks and port-channels on the server
 
 The rule above is applied by the poller, from the neighbours it saw in its own poll. With a
@@ -98,6 +116,22 @@ port name, from memory:
 | **Uplink on structural evidence**: a switch or router neighbour, an inventory role (`uplink`, `trunk`, `core`, `backbone`, `interconnect`), a selector's bridge rule, or an operator's override to uplink | Not located. Nothing is written (not even the identity's last seen); counted as `obs_uplink`. |
 | **Infrastructure by an operator's override** | Not located; counted as `obs_infrastructure`. |
 | **Port-channel (or a member) and nothing else** (class source `lag`) | *Weak*: see below. |
+
+A port-channel is an uplink on structural evidence (class source `neighbor`) when **any up member has a
+neighbour that makes a port an uplink**, by the rules a neighbour has on a port of its own, and the server
+decides. There are three ways a trunk port-channel becomes an uplink automatically: (a) the neighbour is
+in the inventory with a switch or router role (members need not agree on one neighbour: a multi-chassis
+LAG faces two); (b) the site's selector sets `unknown_bridge_neighbour: uplink`, which takes a neighbour
+that is not in the inventory but advertises bridge or router for an uplink; (c) an inventory interface role
+or tag (`uplink`, `trunk`, ...). Otherwise it stays weak and shows as a suggestion. A neighbour left on a
+member that is down is not counted, and a host bond (members with no neighbour, or only an unknown bridge
+under the default selector) stays weak and located. Members are known from the inventory (the interface's
+LAG) or from the poll. An edge sends, with the result of each full poll, the neighbours and port-channel
+membership of the ports (the same facts the server's own poller hands to the port classes; an empty list
+clears what was sent before), so a device polled on an edge is classed the same way as one the server
+polls; an edge of an earlier release sends nothing, and its port-channels stay as before. Rows already open on the port-channel when it becomes an uplink are
+not closed by the observation itself: they stop being confirmed and expire after `expire_after_hours`,
+or close at once if you set the port-channel's class to uplink (which closes the open rows of that port).
 | **Access**, **unknown** (no interface table in the knowledge base), and every infrastructure port an operator did not set (a selector that leaves the port out, an access point or server neighbour, the interface type `other`) | Located as before. Those ports are not "behind" anything: dropping them would hide real devices. |
 
 **Weak** (a port-channel and nothing else): the MAC is located there only if it has no open location
@@ -128,6 +162,51 @@ closes the extra, or it expires.
 Locations that were opened on such ports before the upgrade are not re-confirmed any more and close
 after `expire_after_hours` like any stale interval; the [one-off close](#one-off-close-of-locations-on-uplink-ports)
 does it at once for ports that are uplinks on structural evidence.
+
+### Locations per VLAN
+
+By default the tracker keeps **one open wired location per MAC**. A MAC that lives in several VLANs at once (a router or gateway
+interface, a hypervisor) is then one row whose VLAN, or even place, changes with every poll that sees it. The tracker setting
+**`locations_per_vlan`** (Tracked devices, Settings; **off by default**) keeps **one open wired location per MAC and VLAN** instead:
+each VLAN of the MAC has its own row at its own place, and nothing flips. Turn it on only after **every node** of a cluster runs a release that
+knows the setting, and avoid mixed modes (an older node that saves the tracker settings drops the field). Nodes in different modes do not
+converge quietly: the node with the setting off closes the sibling rows at its next observation of the MAC and the node with it on opens
+them again, one `closed` event per cycle and no row lost. Turning the setting off everywhere needs no cleanup: the next observation of a
+MAC with several rows keeps the row at its place and closes the others.
+
+What the lookup returns for a MAC with several open wired locations: `location` is the one **confirmed most recently**, exactly as
+before (it can alternate between the locations of a multi-VLAN host as each is re-confirmed), and the additive `locations[]` lists
+**all** open wired locations, the one in `location` first (a MAC that has two open rows from the weak-open race described above gets
+`locations[]` too, with the setting off). For a caller whose scope hides the newest location, `location` is the first visible one. The CSV export has one `current-wired` row and one `current-wired-other`
+row for each further location. The history lists each row as an interval of its own; intervals of different VLANs can overlap in time.
+The Device Tracker portal receives the other rows with the interval history, and its lookup answers with `locations[]` as well
+(without the cable trace, which only the primary location carries).
+
+How a normal (not weak) observation of a MAC is stored with the setting on:
+
+| Observation | What happens |
+| --- | --- |
+| A row at the same place and VLAN | It is extended. A VLAN-less observation (VLAN unknown) extends the newest row at the place; a second row for "no VLAN" is never opened beside a row that has one. A row without a VLAN takes the VLAN of the first observation that has one. |
+| The same place, another VLAN | A **new row** for that VLAN beside the first. The old VLAN's row closes when it is no longer reported (below). |
+| A new place, the same VLAN (or a row without VLAN) | The old row closes at once and a new one opens: a move, as without the setting. |
+| A new place, another VLAN | A new row opens; the MAC is **not** reported as moved. The old row closes when the evidence below says the MAC left it. |
+| A new place, VLAN unknown | A MAC with exactly one open row is moved at once (as without the setting). With two or more rows, a row without VLAN opens beside them. |
+
+A row of another VLAN or place is closed only on **positive evidence**: its own device completed a successful poll after the row's last
+confirmation without re-confirming it. The row is then closed at the time of that poll, the next time the MAC is stored from any
+source. A poll that arrives in several records, a resent record, a failed or partial poll and a device that is not polled prove
+nothing; such a row stays until it expires after `expire_after_hours`. So after a host is re-homed to another switch **and** another
+VLAN, both rows are open for up to one poll interval, then the old one closes, and the change is reported as an opened and a closed
+location, **not as a move** (the move events and the watch reason "moved" belong to a move in the same VLAN).
+
+Weak observations (port-channels, above) keep their rules: they never move a MAC off a normal row without evidence, never move it from
+one port-channel to another, and open a row beside the port-channel rows of a MAC only for a VLAN none of them has. One move of a MAC is
+reported once per record even when it takes several VLAN rows along.
+
+Limits. A MAC in the **same VLAN on two switches** (NIC teaming, a virtual router MAC) still alternates: the key is the MAC and the
+VLAN. The poller still reports **one VLAN per MAC and device in a poll** (the first by port and VLAN): a MAC in two VLANs of
+one switch gets its second row only from another source or another switch. Reporting every VLAN of a MAC from one poll, on the server
+and on the edge, is not done yet; it needs an edge release.
 
 ### Marking trunks in the inventory
 

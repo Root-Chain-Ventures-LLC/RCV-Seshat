@@ -15,7 +15,7 @@ Everything here is read-only toward devices. Nothing in the engine writes to a d
 - [Port classes](#port-classes): which ports are access ports
 - [Alert lifecycle](#alert-lifecycle)
 - [Noise control](#noise-control): silences, maintenance, dependencies, flapping
-- [Notifications](#notifications): policies, escalation, repeat
+- [Notifications](#notifications): policies, escalation, repeat, the link to an alert
 - [Starter rules](#starter-rules)
 - [Outputs](#outputs): `seshat.alert` events, subscriptions, metrics
 - [High availability](#high-availability)
@@ -41,7 +41,26 @@ kind-specific `spec`, and optional `title` and `summary` templates. Templates an
 the event or sample, `{a|b|c}` for the first of those that is set, and `{{` `}}` for literal braces. The labels are
 `device_id`, `device`, `interface`, `if_index`, `site`, `tenant`, `role`, `vendor`, `model`, `source_ip`, `dataset`,
 `action`, `event_severity`, `message`, `check`, `state`, `path`, `metric`, `value` (the reading, for a metric rule's title and summary), `rule`, and for a metric sample each
-of its own labels. `GET /api/alerts/meta` lists them.
+of its own labels. `GET /api/alerts/meta` lists them. An alert raised from a syslog event also carries [`event_code` and `message_text`](#labels-from-syslog-packs).
+
+### Labels from syslog packs
+
+When a vendor pack parses a syslog message, it knows more than the text: what kind of message it is, what is left of the text without the device's own prefix, which
+interface it names. Alerts raised from syslog events carry what the pack extracted as labels, so a title, a summary, a key or a notification template can use them without
+parsing text. Nothing is parsed by the alert engine: a pack that extracts no such field leaves the label out.
+
+| Label | What it is | Filled by |
+|---|---|---|
+| `event_code` | the message code the pack found: the Cisco-style `FACILITY-MNEMONIC` (`LINK-UPDOWN`), the Dell OS9 `FACILITY-SEVERITY-MNEMONIC`, a Junos tag, a Fortinet `logid`, a vendor event id | the packs `arista`, `ciena`, `cisco` (IOS and ASA), `dell` (OS9 and OS10), `fortinet`, `hpe-aruba`, `juniper` (Junos and PFE firewall), `paloalto` and `tp-link` |
+| `message_text` | the message text the pack kept without the device's prefix | the packs `arista`, `ciena`, `cisco`, `dell`, `fortinet`, `hpe-aruba`, `juniper`, `mikrotik` and `paloalto`, in the message templates that keep the whole remaining text (their catch-all template, and the PAN-OS system log); a message a template parses into pieces only does not set it |
+| `interface` | the interface the message names (already a label; the pack's `seshat.interface.name` when the device is not matched) | every pack whose grammar names an interface: `arista`, `ciena`, `cisco`, `dell`, `fs`, `hpe-aruba`, `juniper`, `mikrotik`, `tp-link`, `ubiquiti` |
+
+What the packs do not extract yet is not guessed: the `fs`, `mikrotik` and `ubiquiti` packs set no message code, and `message_text` is not set for the messages the packs
+parse into pieces with a template of their own (for those the pack's other fields hold the pieces). Extending a pack is the way to widen the labels.
+
+The two labels exist only on alerts of a syslog event, are never part of the key a rule makes by default (the key of an event rule is the device, and the other kinds
+read the labels they always read), and so cannot change which alerts a rule raises, how they group or what a policy matches; a rule or a template names them
+explicitly (`{event_code}`, or a matcher `event_code = LINK-UPDOWN`).
 
 ### Event rules
 
@@ -497,6 +516,11 @@ escalation). A step is due (after that wait) only while the alert is firing, not
 every `repeat_s` (0: never). `send_resolved` tells the channels that were told about the alert when it ends; `send_ack`
 tells them it was acknowledged. Policies run by `priority` (lower first); `stop` ends the walk. Statuses handed over:
 `firing`, `escalated`, `acknowledged`, `resolved`.
+
+A message's link to its alert (`.URL` in a channel template, the title link of a chat message, the *Open* action of a card, the link of an email) is built from
+the server's public URL, `SESHAT_PUBLIC_URL` (for example `SESHAT_PUBLIC_URL=https://seshat.example.com`): without it `.URL` is empty and the links are left out,
+and the channel form and every test send say so. How chat messages are laid out (fields, thumbnails, title emoji, with two worked examples), the template functions and
+the render preview are in [channels](alerting-channels.md#chat-message-fields-and-look).
 
 ## Starter rules
 

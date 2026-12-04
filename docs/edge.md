@@ -1217,6 +1217,13 @@ the edge's rules:
   edge can be lost until every replica is upgraded. Assign devices to an edge after the upgrade is complete.
 - Whether an edge is online is read from the database (when it was last heard from, by any replica), so every replica
   of a cluster agrees on it and on whether moving devices away from it needs `force`.
+- **Port-channels.** The edge reads the port-channel membership of the device (the `lag-members` collector) and sends
+  with the result of each full poll the neighbours and membership of the ports (at most 1024 ports, 8 neighbours on
+  one, 512 KiB encoded; an empty list means the table was read and no port has a fact). The edge does not skip the
+  entries learned on a port-channel: the server's port classes decide (docs/device-tracker.md, "Why uplinks are
+  excluded"). A server that predates the field ignores it; an edge that predates it sends nothing and its
+  port-channels are classed as before. The edge also sends the type of each ARP entry; a `local` entry (the device's
+  own address) is dropped by the server.
 
 ### Metrics polls on the edge
 

@@ -109,12 +109,19 @@ source can list its devices, **Seed now**. Secrets (tokens, webhook secrets, aut
 are sealed with `SESHAT_SECRET_KEY`, never shown again, and a blank field on save keeps the stored
 one. To remove one, press **Clear** next to the field (API: `clear_token`, `clear_webhook_secret`,
 `clear_auth_value` set to `true`, or the secret itself as `null`); the *set* flags in the view
-always reflect what is stored. Order of asking: NetBox, Nautobot, CSV, HTTP, reverse DNS.
+always reflect what is stored. A stored secret stays with the address it was stored for: when the URL
+now points at another scheme, host, port or user, a blank token or auth value is **not** kept (the
+answer lists `secrets_dropped`; enter it again), a `***` in a URL is refused, and **Test** with unsaved
+values for another address never uses a stored secret (`secrets_not_used`). Order of asking: NetBox, Nautobot, CSV, HTTP, reverse DNS.
 
 A credential inside a URL (`url`, `url_template`, `seed_url`: the `user:password@` part or a
 `token`, `api_key`, `secret`, `signature` ... query value) is a secret as well: sealed at rest,
 shown as `***` (send the `***` back to keep it), and masked in test messages and logs. Prefer the
 auth header over a token in the URL.
+
+The address of a connector is its URL's scheme, host, port and user (connectors have no separate TLS
+options): changing the scheme, even between `http` and `https` on explicit ports, counts as another
+address. Path, query, the case of the host and a trailing dot do not.
 
 Connector URLs go through the same outbound guard as destinations: a loopback, link-local or
 cloud-metadata address is refused when you save and again when connecting (RFC 1918 is fine;
@@ -192,7 +199,10 @@ as `manual`.
 `GET` a URL template with `{ip}` filled in; map fields out of the JSON by dotted path
 (`data.0.hostname`, `hw.vendor`, array indexes are numbers). 404 means "no such device"; any other
 non-200 is an error, not "unknown". Optional auth header (value sealed), optional seed URL that
-returns the whole inventory (then `ip` must be mapped).
+returns the whole inventory (then `ip` must be mapped). Known limit: when the URL template has the
+device address placeholder in the host (`https://{ip}.example.com/...`), the stored credential is sent
+to every device address that is looked up; bounding that by an address allow-list is not part of this
+release.
 
 ### Reverse DNS
 
@@ -282,6 +292,19 @@ over the edge's control channel and stores the facts that come back as source `s
 itself. The edge reads the same OIDs, applies the rules below before a datagram leaves (and its own ceiling and allow-list),
 takes the same per-device budget as its other SNMP requests, and uses the profile of its site (or `*`). If the edge is
 offline the lookup fails and is tried again later; the server does not make it in the edge's place.
+
+### What a profile's range means for its credentials
+
+A v2c community is sent to every address the profile is allowed to poll, on the profile's port. That is
+why the stored community does not follow a change that makes the profile reach more: saving a profile
+with the community left blank keeps the stored one only while the allowed networks cover nothing they
+did not cover before (narrowing, reordering and writing the same networks differently are fine; an
+empty list counts as every adopted or inventory device) and the port is the same. Otherwise the save is
+refused with a field error on the community and you enter it again; a community in the request is always
+accepted. An SNMPv3 profile names a user from the SNMPv3 users list (`v3_user`) instead of holding a
+secret: the passphrases belong to that user, not to the profile, and any profile that names the user uses
+them for every address it may poll. Widening a v3 profile, or pointing it at another user, therefore needs no
+re-entry and sends that user's credentials to the new range: grant the right to edit profiles accordingly.
 
 ### Where polling is allowed to go
 
