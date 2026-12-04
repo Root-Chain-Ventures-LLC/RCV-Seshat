@@ -30,7 +30,7 @@ sends to destinations, and **where each enriched value came from**.
     {"id": "kb:inventory:netbox", "kind": "kb", "name": "netbox", "source": "inventory", "observed_at": "2026-10-12T13:55:00.000Z", "confidence": 0.95},
     {"id": "kb:manual", "kind": "kb", "name": "manual", "source": "manual", "observed_at": "2026-10-12T13:57:10.000Z", "confidence": 1},
     {"id": "kb:dns", "kind": "kb", "name": "dns", "source": "dns", "observed_at": "2026-10-12T13:55:02.000Z", "confidence": 0.5},
-    {"id": "pack:cisco", "kind": "pack", "name": "cisco", "version": "0.1.0"}
+    {"id": "pack:cisco", "kind": "pack", "name": "cisco", "version": "0.1.1"}
   ]
 }
 ```

@@ -983,6 +983,12 @@ server-polled results, so lookups, history and the [portal contract](schema/trac
 edge is read-only like polling from the server: the pollers offer Get, GetNext and GetBulk and nothing else, and the
 build-time scan for SNMP write calls reads this code as well.
 
+The tracker setting `locations_per_vlan` (see [Locations per VLAN](device-tracker.md#locations-per-vlan)) is part of what the server serves an
+edge that polls: with it on, the edge reports one location per MAC and VLAN of a device instead of one per MAC. It takes effect at the edge's next
+configuration fetch, without a restart. An edge of an older release ignores it and keeps reporting one location per MAC, and a server of an older
+release does not send it; neither breaks the other. In an [edge group](#edge-groups) whose members run different releases the setting makes each
+hand-over from an older member to a newer one close and reopen the rows of the MACs in several VLANs: turn it on only after every edge of the group is upgraded.
+
 ### Who polls a device
 
 **One poller at a time per device: the server, one edge, or the one member of an [edge group](#edge-groups) the group assigned it to. Never two.** It is a setting:

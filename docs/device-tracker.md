@@ -168,7 +168,7 @@ does it at once for ports that are uplinks on structural evidence.
 By default the tracker keeps **one open wired location per MAC**. A MAC that lives in several VLANs at once (a router or gateway
 interface, a hypervisor) is then one row whose VLAN, or even place, changes with every poll that sees it. The tracker setting
 **`locations_per_vlan`** (Tracked devices, Settings; **off by default**) keeps **one open wired location per MAC and VLAN** instead:
-each VLAN of the MAC has its own row at its own place, and nothing flips. Turn it on only after **every node** of a cluster runs a release that
+each VLAN of the MAC has its own row at its own place, and nothing flips. Turn it on only after **every node** of a cluster, **and every edge that polls devices** (an edge group counts as all its members), runs a release that
 knows the setting, and avoid mixed modes (an older node that saves the tracker settings drops the field). Nodes in different modes do not
 converge quietly: the node with the setting off closes the sibling rows at its next observation of the MAC and the node with it on opens
 them again, one `closed` event per cycle and no row lost. Turning the setting off everywhere needs no cleanup: the next observation of a
@@ -203,10 +203,38 @@ Weak observations (port-channels, above) keep their rules: they never move a MAC
 one port-channel to another, and open a row beside the port-channel rows of a MAC only for a VLAN none of them has. One move of a MAC is
 reported once per record even when it takes several VLAN rows along.
 
+#### What a poll reports
+
+Without the setting a poll of a device reports **one location per MAC**: the entry on the lowest port number (a normal port before a
+port-channel), whatever its VLAN. With the setting on, the same poll reports **one location per MAC and VLAN** of that device, so a MAC in
+VLANs 10 and 20 on one trunk port gets both rows from one poll, and both are re-confirmed by every poll (nothing opens or closes while the
+host stays in both). The poller follows the setting at runtime, without a restart: the next poll of a device after the change reports
+accordingly, on the server's own pollers and on the edges.
+
+- **Which entry represents a MAC and VLAN.** When the same MAC and VLAN appear on several ports of one device, the representative is chosen
+  as before: a normal port before a port-channel, then the lowest port number. Each VLAN has its own representative.
+- **Unknown VLAN.** Some devices list a MAC without a VLAN. The pair (MAC, VLAN 0) is **left out** of a poll when the same MAC has a known-VLAN pair
+  there whose representative is on a normal port, or on the same port as the VLAN-0 one: at the same port it adds nothing, and at another port it
+  would move the MAC between the two ports at every poll, because an unknown VLAN is compatible with any row. When the known VLANs are seen only on
+  port-channels and the VLAN-0 entry is on an access port, the VLAN-0 location is **kept** (it is the MAC's real port; a port-channel location never
+  moves a MAC off a normal one). `vlan_unknown` in the poll report counts the (MAC, VLAN 0) pairs left out, not table entries. A MAC whose entries
+  all have no VLAN keeps the one location it has today. On a poll of a single port the rule only sees that port.
+- **Bound.** A MAC is reported in at most **64 VLANs** per poll and device (a real host has a handful; more means a flooded or hostile
+  table). The pairs over the bound are counted in the poll report as `vlan_cap` and logged. The pairs kept are those whose entry has the lowest port
+  number over all entries of the pair, then the lowest VLAN, so the same 64 are kept at every poll; a pair that falls out of that window because the
+  MAC gained a VLAN on a lower port loses its row once, by the evidence rule. The server enforces the same bound on what an edge sends (at most 64
+  wired locations of one MAC in a record; the rest is counted as `vlan_cap` among the refusal counters and the record is accepted). The number of
+  locations of a poll is still bounded by the number of forwarding-table entries the poll reads: with the setting on it is at most the number of
+  distinct (MAC, VLAN) pairs, which is never more than the number of entries.
+- **Edges.** The setting travels to an edge with the configuration the server serves it (the poll section), so an edge reports per VLAN
+  only when it **runs this release**. An older edge ignores the field and keeps reporting one location per MAC, which the server stores as it
+  always did; a server older than this release never sends the field, and an edge of this release then reports one location per MAC. Neither mix
+  breaks anything, but a **mixed edge group** with the setting on is not quiet: the two kinds of member report different rows for the same device, so
+  each hand-over of a device from an older member to a newer one closes the MAC's rows and reopens them (a spurious `closed` event and a new row) until
+  every member is upgraded. Turn the setting on only after every server node and every edge of a group runs this release.
+
 Limits. A MAC in the **same VLAN on two switches** (NIC teaming, a virtual router MAC) still alternates: the key is the MAC and the
-VLAN. The poller still reports **one VLAN per MAC and device in a poll** (the first by port and VLAN): a MAC in two VLANs of
-one switch gets its second row only from another source or another switch. Reporting every VLAN of a MAC from one poll, on the server
-and on the edge, is not done yet; it needs an edge release.
+VLAN. A device that is polled by an edge of an older release keeps one location per MAC and device until that edge is upgraded.
 
 ### Marking trunks in the inventory
 
@@ -439,8 +467,15 @@ interfaces with the same label are reported (`seshat_tracker_metric_label_collis
 them; errors and discards; oper and admin status; `ifHighSpeed`), HOST-RESOURCES-MIB (processor load, memory and disk),
 ENTITY-SENSOR-MIB (temperature, voltage, current, power, fan speed and optical power, with scale and precision applied,
 labelled by `entPhysicalName`) and UCD-SNMP-MIB (load, memory, CPU, for Linux-based devices such as EdgeOS and OS10).
-Vendor packs add Cisco, Juniper, Dell OS9, Fortinet, Palo Alto and Ubiquiti EdgeSwitch; see their READMEs for what is
-untested on real hardware. A request budget applies as it does for the tracker: the same rate limit, PDU budget and
+Vendor packs add Cisco, Juniper, Dell (OS9 and OS10), Fortinet, Palo Alto and Ubiquiti EdgeSwitch; see their READMEs for what is
+untested on real hardware.
+
+**Which vendor collectors a device gets.** A vendor's collectors apply when the device record's vendor and OS text match the pack's
+binding (a `*` in a binding matches any run of characters, so the platform names an inventory import uses, such as "Force10 OS"
+or "Dell OS10", are listed in the bindings). When the vendor matches a vendor binding but another field of the record does not,
+the device falls back to the generic binding and the poll report and the Tracked devices page say so in one line, for example:
+`vendor "Dell" matched; OS "Example OS 1" matches no Dell binding (they ask for ...); the generic binding was used`. Change
+the platform text in the device record to one the binding lists to get the vendor collectors. A request budget applies as it does for the tracker: the same rate limit, PDU budget and
 read-only session.
 
 **Status.** Each device shows the last metrics poll, its status, its error and the number of series on the Tracked
