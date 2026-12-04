@@ -617,6 +617,22 @@ Same model as [integration event subscriptions](integrations/README.md#events): 
 and appends signals; only the leader folds them into alert state and hands notifications over, from a stored position.
 A leader change mid-alert sends no duplicate and loses no resolve; a `for` timer restarts at worst.
 
+#### Partial metrics polls
+
+A metrics poll that was cut short (an edge refused some of its samples, or the series cap left some out) is reported `partial`, and the
+series it lacks are simply not in that poll: the rules see no sample for them. A missing sample is not a reading, so for the starter rules
+and for any threshold rule or state rule with fire or clear values:
+
+* an **open alert stays open**: nothing clears it, because only a sample that says the condition is over clears it; it resolves as `stale`
+  only when no sample of the series arrives for the stale limit (1 hour by default, never less than three times the series' sample spacing);
+* **nothing fires** for a missing series: a port that is up and misses a poll does not look down, and a component that was fine is not
+  reported failed;
+* a **threshold timer is not restarted** by a missed poll: a gap breaks the condition only when it is longer than the larger of twice the rule's duration and five times the usual sample
+  spacing, so one or two missed polls of a minute do not break a five-minute condition, and a rate is computed across the gap from the counter's raw
+  value (the counter's movement divided by the time between the two samples that arrived);
+* an **absence** rule (`absent_s`) does fire when no sample of its series arrives for that long: give it an `absent_s` of at least three
+  times the metrics interval, or one partial poll can trip it.
+
 ## Hot path and limits
 
 The engine is a non-blocking tap. It does an atomic load, a map lookup (metric path) or a few compiled expression matches

@@ -366,15 +366,83 @@ hand-over after a forced move.
 
 ### Rate limit and queue share
 
-Telemetry has a token bucket of its own (`telemetry.max_events_per_second`, default 20000) and may fill a
-share of the upstream disk queue (`telemetry.queue_share_percent`, default 50): beyond either, samples are
-dropped and counted (`seshat_edge_telemetry_rate_limited_total`, `seshat_edge_telemetry_queue_shed_total`)
-while traps, syslog and flows keep the edge-wide limit and the rest of the queue. A flood of samples (a
-dial-out device gone wrong, a gNMI path that is too broad) therefore sheds samples first and never starves
-the other inputs. On the server a record whose `seshat.metric` block is outside its bounds (path 2048 bytes,
-name 256, 32 labels of at most 128/512 bytes, a value that does not have the shape its `value_type` says) is
-refused whole and counted (`seshat_edge_metric_records_refused_total`), and one edge may send at most
-100000 samples a second (`seshat_edge_metric_rate_limited_total`).
+Two kinds of metric sample pass an admission of their own on the edge, each with a token bucket and a mark of the upstream disk queue
+that it may not push the queue past: the samples of **streaming telemetry** (dial-out streams and dial-in targets), and the samples of
+the edge's **own SNMP metrics polls** ([Metrics polls on the edge](#metrics-polls-on-the-edge)). Traps, syslog and flows are not
+admitted by either: they keep the edge-wide limit and whatever room the queue has.
+
+| | Streaming telemetry | Polled samples |
+|---|---|---|
+| Token bucket | `telemetry.max_events_per_second`, default 20000, burst equal to the rate | 50000 a second, burst 200000 (two polls of a device at the hardest series cap, 100000); not a setting |
+| Queue mark | `telemetry.queue_share_percent`, default 50 percent of the queue | 70 percent of the queue, or the telemetry share when that is higher |
+| Refused samples are counted | `seshat_edge_telemetry_rate_limited_total`, `seshat_edge_telemetry_queue_shed_total` | `seshat_edge_polled_samples_rate_limited_total`, `seshat_edge_polled_samples_queue_shed_total` |
+
+**What the mark is measured against.** The size of the **whole** upstream queue, every kind of event in it, as the edge last looked it
+up (every 250 ms), plus what the edge has admitted since and what is still on its way into the queue. Each metric sample, streaming or
+polled, is charged an estimate of what it will take in the queue, computed from the sample itself after the edge has stamped it (a sample the
+token bucket refuses is not stamped and costs nothing): a fixed part (950 bytes) plus the length of its path, name, subscription, string value,
+labels (key, value and 6 bytes of punctuation each), device and interface names and the other strings it carries, counted as the encoder writes
+them (a quote, a backslash, a control character or a `<`, `>` or `&` takes more than one byte). When the sender is a device the edge's knowledge base knows, the
+stamp adds the device's name, vendor, model, OS, role, site, tenant, tags, sources and provenance to the record, and the estimate counts those too
+(300 bytes of keys and punctuation, the strings, the rendered provenance). The estimate is never below what the record takes in the queue
+(measured through the real pipeline and queue, for small and large records, polled and streaming, for senders unknown to the knowledge base and
+known with values of 16, 60 and 255 characters, for strings full of escaped characters, and for one record at the largest size the server accepts)
+and is at most 1.3 times it for ordinary ones: a polled interface counter with a long interface name and labels from an unknown device takes about
+1,400 bytes and is charged about 1,450, the same from a known device about 4,300 and charged about 4,460, a small streaming sample takes about 1,080
+and is charged about 1,170, and a sample with a 400 character path and 12 labels takes about 1,980 and is charged about 2,070. The records
+held in the destination ahead of its queue are of any kind, so the edge cannot tell what they are and counts each at 1,800 bytes (or at the largest
+estimate charged in the last few seconds, when that is more). The queue does not keep a count per kind,
+so the edge cannot know what telemetry alone holds; the share is therefore a mark on the queue as a whole. A sample is refused when
+the queue, with that sample, would be over the mark. Nothing is looked up when a sample arrives: the decision is a few atomic
+operations. A full queue refuses everything, whatever the marks are set to; no mark is above the queue's size.
+
+**Why polled samples have a mark of their own.** A busy flow exporter, a burst of traps or a slow or interrupted link to the server can
+fill the queue past the telemetry share with events that are not telemetry. Measured against that share, every polled sample was refused,
+although telemetry held almost nothing, and the whole poll was reported partial. Polled samples are few (a device's series cap and the
+metrics interval bound them) and worth more per record than a flow sample, so they are taken up to a higher mark, 70 percent of the
+queue. A flood of streaming telemetry is shed first, as before: its bucket and its share have not changed. What each sample is charged has: its estimate comes from the sample itself (it was a constant 600 bytes, below what a record takes) and counts what is in flight (below), so it can only refuse earlier than it did. Polled samples and
+telemetry samples no longer share a bucket, so a telemetry flood does not cut a poll short and a poll does not use the telemetry budget.
+
+**Worst case**, with the default queue of 1024 MB (`upstream.queue_max_mb`) and the default shares:
+
+* Telemetry is shed when the queue, with the sample, would pass 512 MB (50 percent), measured in what a record really takes in the queue. A telemetry backlog therefore never ends more than one record above the share, whatever the size of the samples, because the estimate of a sample is never below its real size (records of other kinds held in flight that are larger than 1,800 bytes are the one exception, and so is a string the encoder writes in a way the estimate does not expect). It can end below the share, by the part of the in-flight charge (1,800 bytes a record) that is more than the records really take, and by at most 0.3 of what was admitted since the last look at the queue. On the default queue that is under 1 percent of it; on a 1 MB queue, where the few hundred records a loaded host holds in flight are a large part of the queue, it can be several percent (measured on 1 MB and 16 MB queues on a starved host: 45 to 50 percent against a share of 50). A syslog record offered afterwards is accepted.
+* Polled samples are taken while the queue as a whole is under 716 MB (70 percent). A poll of a device at the default series cap
+  (10000) is about 14 MB in the queue and one at the hardest cap (100000) about 140 MB (about three times that for a device the knowledge base knows, whose name, tags and provenance the edge stamps on every record); the band between the telemetry share and the polled
+  mark, about 205 MB, holds about 140000 samples of the usual size from a device the knowledge base does not know (charged about 1,450 bytes each), fewer when the records are larger (about 45000 from a known device, at about 4,500 bytes). While the link to the server is down, polled samples can therefore fill the queue to
+  70 percent; after that polls are refused until the queue drains, and each poll says so. A burst never takes the queue past the mark by more
+  than one sample, whatever its size and however far behind the pipeline is: the edge counts every polled sample it admitted until the queue's
+  size holds it (in the delivery call, in the destination's intake, render or append stage, or in the queue).
+* Streaming telemetry is counted the same way: the queue as last looked up, what the destination holds ahead of its queue (the delivery call, the intake, render and append stages), and the bytes admitted since, each sample at its own estimate, so a lookup never forgets a sample it admitted and a flood cannot overshoot its share between two lookups. Counting the samples it refused, which the earlier decision did for that purpose, is not needed any more and would only stop telemetry before its share.
+* **A full upstream queue refuses new records** (it keeps what it holds and refuses the rest), whatever kind they are. Traps, syslog and flows
+  therefore keep at least 30 percent of the queue (307 MB) free of metric samples, and the Device Tracker's own poll results, which may use up to 80
+  percent, leave them at least 20 percent clear of everything but events. The polled mark is below the poll-result mark only for a telemetry
+  share up to 80: with a share of 81 to 100 the polled mark follows the share and is above it, and a long outage can then fill the queue past 80
+  percent with polled samples, so that poll results are refused as well.
+
+Before this change metric samples could fill the queue to 50 percent and polled samples were simply refused above it; now they may fill it to
+70 percent, which is what leaves traps, syslog and flows at least 30 percent instead of at least 50 while the link to the server is down for long
+enough to queue that many samples.
+
+**The polled-sample rate limit is fixed**: 50,000 samples a second, burst 200,000, and there is no setting for it. An edge that polls more than
+that at once (many devices at the hardest series cap whose polls overlap) sees its polls reported `partial` with `refused by the edge's
+polled-sample rate limit`; the remedy is to spread the polls: a longer metrics interval for some devices, fewer polling workers
+(`snmp_read.poll_workers` in the edge's configuration, the Edges page's *Polling workers*), or lower series caps.
+
+**What to set on an edge that carries heavy flow traffic.** Size the upstream queue for the outage you want to ride out
+(`upstream.queue_max_mb`): the flow rate times the record size times the time. Keep `telemetry.queue_share_percent` at its default
+unless the edge runs streaming telemetry that matters more than flows; raising it also raises the polled mark when it goes above 70.
+Watch `seshat_edge_polled_samples_queue_shed_total` (and the Edges page, below): a polled sample that is refused for the queue means
+the queue was over 70 percent, and the fix is a bigger queue or a faster link, not a different share.
+
+On the server a record whose `seshat.metric` block is outside its bounds (path 2048 bytes, name 256, 32 labels of at most 128/512 bytes,
+a value that does not have the shape its `value_type` says) is refused whole and counted
+(`seshat_edge_metric_records_refused_total`), and one edge may send at most 100000 samples a second
+(`seshat_edge_metric_rate_limited_total`).
+
+**Reading it on the server.** The edge reports the four counters and the queue's fullness in its heartbeat. `GET /api/edges` and the
+Edges page show them as `admission` (`telemetry_rate_limited`, `telemetry_queue_shed`, `polled_rate_limited`, `polled_queue_shed`,
+`queue_percent`), apart from `dropped`, which counts the events the edge lost to its edge-wide rate limit and a full queue. An edge of
+an earlier release reports no `admission` block and only the one `dropped` number.
 
 ### Secrets on the edge
 
@@ -444,7 +512,7 @@ Every write is in the audit log (the token never is). The enrolment token is ret
 | `SESHAT_SECRET_KEY` | Not needed. |
 
 Prometheus: `/metrics` on the status listener (`seshat_edge_link_up`, `_assigned_sequence`, `_acked_sequence`,
-`_events_in_total`, `_events_sent_total`, `_events_rate_limited_total`, plus the usual input, queue and KB
+`_events_in_total`, `_events_sent_total`, `_events_rate_limited_total`, `_telemetry_rate_limited_total`, `_telemetry_queue_shed_total`, `_polled_samples_rate_limited_total`, `_polled_samples_queue_shed_total`, plus the usual input, queue and KB
 families and process metrics); on the server `seshat_edge_up`, `_last_seen_timestamp_seconds`,
 `_queue_depth`, `_lag_seconds`, `_events_received_total`, `_events_duplicate_total` per edge, plus
 `seshat_edge_sequence_jumps_rejected_total` and `seshat_edge_auth_refused_total{reason}`; the skew metrics are in [Version skew](#version-skew). A member of a group with VRRP
@@ -1236,9 +1304,15 @@ the edge's rules:
 The metrics class (docs/device-tracker.md, "SNMP metric polling") runs on the edge that owns the device, by the same
 ownership as the tracker polls: the server leaves the device alone, the edge is served the metrics settings with it
 (interval, interface filters, series cap), and a group member polls it only inside the group's lease. The samples enter
-the edge's pipeline as `seshat.metric` events, under the telemetry rate limit (`telemetry.max_events_per_second`) and its
-share of the upstream queue, and travel on the event stream; the server marks them with the edge and the site. A poll the
-limit cut short is reported `partial` with the number dropped. The status of each metrics poll is a record of its own on the
+the edge's pipeline as `seshat.metric` events, under the admission of polled samples ([Rate limit and queue
+share](#rate-limit-and-queue-share): a bucket of their own and a mark of 70 percent of the upstream queue), and travel on the event stream; the
+server marks them with the edge and the site. A poll whose samples the edge refused is reported `partial`, and the report says which limit refused
+them, for example `120 of 840 samples were refused by the edge's polled-sample rate limit` or `840 of 840 samples were refused because the upstream
+queue was over its mark (74% full)`; both sentences appear when both happened. A report from an edge of an earlier release says `N of M samples were dropped
+by the edge's rate limit or upstream queue share` without the reason. The server counts the refused samples by reason
+(`seshat_tracker_edge_metric_samples_refused_total{reason="rate|queue"}`), and the edge counts them in `seshat_edge_polled_samples_*_total`.
+The samples a poll lost are lost: they are not sent again, and the next poll sends the series afresh; counters keep their raw value, so a
+rate computed across a missed poll is still right ([what a partial poll does to alert rules](alerting.md#partial-metrics-polls)). The status of each metrics poll is a record of its own on the
 same stream (`metrics`: status, error, series, next poll), so the Tracked devices page shows it whoever polls.
 
 When the group lease ends, the metrics poll running on a member is cancelled before it emits anything: its requests stop,

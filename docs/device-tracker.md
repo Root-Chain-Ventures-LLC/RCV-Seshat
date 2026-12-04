@@ -482,7 +482,7 @@ read-only session.
 devices page and in `GET /api/tracker/devices` (`last_metrics_at`, `last_metrics_status`, `last_metrics_error`,
 `last_metrics_series`, `metrics_failures`, `next_metrics_at`, and the effective `metrics_interval_seconds` and
 `metric_collectors` of the entry). Prometheus: `seshat_tracker_metric_polls_total{result}` (ok, partial, error) and
-`seshat_tracker_metric_series` on the server; an edge exports `seshat_edge_poll_metric_polls_total{result}`,
+`seshat_tracker_metric_series` on the server (`seshat_tracker_edge_metric_samples_refused_total{reason}` counts the samples an edge's admission refused, by reason); an edge exports `seshat_edge_poll_metric_polls_total{result}`,
 `seshat_edge_poll_metric_series` and `seshat_edge_poll_metric_samples_total`.
 
 **Who polls.** The same poller that owns the device for tracking: the server, an edge, or a member of an edge group
