@@ -474,7 +474,7 @@ capped or cut alphabetically; `latest` announces a cut with `truncated`.
 ## Query API
 
 All routes are under `/api/metrics`, read by admin, operator and viewer (the `user` role gets 403, never an empty list; no token without
-one of those roles gets in). Settings are changed by admin and operator. Callers with a scope (API tokens) are limited to the series whose
+one of those roles gets in). Settings are changed by administrators, and by operators holding the `metric-settings` area, who may change only `flush_seconds` and what is recorded (`raw_enabled`, `rollup_5m_enabled`, `rollup_1h_enabled`, the table-path and interface lists, `idle_heartbeat_seconds`, `core_priority_pct`). Callers with a scope (API tokens) are limited to the series whose
 site or tenant their scope lists, by the same rule as the tracker APIs; a request body cannot widen it; a device outside
 the scope answers 404 like an unknown one. Every answer carries
 
@@ -488,7 +488,7 @@ the store is not running on this instance).
 | route | purpose |
 |---|---|
 | `GET status` | enabled, settings, retention in force, series and device counts, disk estimate, queue, drop, quarantine and refusal counters, last flush. A caller limited to a scope gets `{"enabled": ...}` only, and `settings` answers it 403: totals over the whole store are not its business |
-| `GET/PUT settings` | `enabled`, `max_series`, `max_series_per_device`, `disk_budget_mb`, `flush_seconds`, `raw_enabled`, `rollup_5m_enabled`, `rollup_1h_enabled`, `pending_mb`, `series_idle_days`; omitted fields keep their value. PUT: administrators only |
+| `GET/PUT settings` | `enabled`, `max_series`, `max_series_per_device`, `disk_budget_mb`, `flush_seconds`, `raw_enabled`, `rollup_5m_enabled`, `rollup_1h_enabled`, `pending_mb`, `series_idle_days`; omitted fields keep their value; a field named twice (in any case) is refused. PUT: administrators; operators holding `metric-settings` may not change `enabled`, `max_series`, `max_series_per_device`, `disk_budget_mb`, `pending_mb` or `series_idle_days` (`403 field_admin_only`) |
 | `GET series` | list series by `device`, `site`, `interface`, `path`, `path_prefix`, `kind`, `source`, `q`; `limit`, `offset` |
 | `GET labels?field=` | distinct values of `device`, `site`, `interface`, `path`, `source`, `kind` with series counts (filters as above) |
 | `GET/POST query` | range query; POST takes up to 20 queries for overlays |

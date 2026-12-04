@@ -104,7 +104,7 @@ have. CSV and HTTP sources number nothing and are matched by address as before.
 
 ## Connectors
 
-Settings, Connectors (admin). Every form has **Test** (checks the unsaved values) and, where the
+Settings, Connectors (administrators, and operators holding the `connectors` area, who keep the mappings, the on/off switch, the test and the seed but not the address of a connector, which stays with administrators). Every form has **Test** (checks the unsaved values) and, where the
 source can list its devices, **Seed now**. Secrets (tokens, webhook secrets, auth header values)
 are sealed with `SESHAT_SECRET_KEY`, never shown again, and a blank field on save keeps the stored
 one. To remove one, press **Clear** next to the field (API: `clear_token`, `clear_webhook_secret`,
@@ -365,7 +365,7 @@ Devices, Unknown lists what no source has made known. **Adopt** makes a device k
 you type (recorded as `manual`; they win over everything). **Merge** folds a device that reached
 Seshat under a second address into the one you already have (same site and VRF). **Ignore** sets
 it aside without deleting it; it leaves the list, is never expired and shows as unknown on events.
-Each action is in the audit log. Operators and admins can review; only admins edit connectors.
+Each action is in the audit log. Operators and admins can review; administrators, and operators holding the `connectors` area, edit connectors (the address fields of a connector stay with administrators).
 
 ## The device index and backfill
 

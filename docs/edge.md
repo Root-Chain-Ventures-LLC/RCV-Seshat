@@ -489,7 +489,7 @@ time before every edge has renewed drops the older CA and locks the stragglers o
 | `SESHAT_EDGE_REQUIRE_MTLS` | `1` refuses bearer tokens on every listener; edges must then use the dedicated listener. |
 | `SESHAT_EDGE_TOKEN_MAX_AGE` | Lifetime of an edge bearer token, default `400d`, `0` = never (see Authentication). |
 
-Roles: **admin** writes (create, configure, rotate, revoke, rotate CA), **operator** and **viewer** read, **user** gets `403`.
+Roles: **admin** writes everything (create, configure, rotate, revoke, rotate CA); an **operator** holding the `edges` area changes the configuration except its trust sections (`relay`, `snmp_read`, `upstream`, `outputs`, `brand`, the telemetry listener's `allow_list`, `dialout_listen`, `dialout_capture_dir` and TLS material, and turning the SNMP passthrough's community redaction off), resyncs an edge and manages groups and members; the relay and SNMP reads through an edge need the separate permission `edges.reach`; enrolment, credential rotation, revocation, CA rotation and the groups' shared address (VRRP) stay with administrators; **viewer** and the other operators read; **user** gets `403`. See [Role areas](security.md#role-areas).
 Every write is in the audit log (the token never is). The enrolment token is returned once, with
 `Cache-Control: no-store`, and only its hash is stored.
 
@@ -655,7 +655,7 @@ judge (a name, which only the site's resolver can answer) it leaves the decision
 ### API for clients
 
 `POST /api/edges/{id}/relay` with `{"target": "host:port", "intent": "read" | "write"}`, an
-token of an administrator, or of an [integration client](integrations/README.md) that holds the `edge.relay.tcp` capability and whose scope names the edge (`out_of_scope` otherwise; the client's rate limit answers `429 limit_exceeded`), and the headers `Connection: Upgrade` and `Upgrade: seshat-relay/1`. HTTP/1.1
+token of an administrator, of an operator that an administrator gave the separate permission `edges.reach`, or of an [integration client](integrations/README.md) that holds the `edge.relay.tcp` capability and whose scope names the edge (`out_of_scope` otherwise; the client's rate limit answers `429 limit_exceeded`), and the headers `Connection: Upgrade` and `Upgrade: seshat-relay/1`. HTTP/1.1
 only. On success the server answers `101 Switching Protocols` and the connection then carries the raw
 bytes of the session both ways until either side closes it; there is no half-close. Anything else is an
 ordinary JSON error `{"error":{"code","message"}}` before the upgrade:

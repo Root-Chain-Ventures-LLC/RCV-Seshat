@@ -238,6 +238,10 @@ capabilities:
   value: {{ $root.Values.logLevel | quote }}
 - name: SESHAT_COOKIE_SECURE
   value: {{ $root.Values.ui.cookieSecure | quote }}
+{{- if $root.Values.roleAreasDefault }}
+- name: SESHAT_ROLE_AREAS_DEFAULT
+  value: {{ $root.Values.roleAreasDefault | quote }}
+{{- end }}
 {{- if $root.Values.ui.ingress.enabled }}
 - name: SESHAT_TRUST_PROXY
   value: "1"

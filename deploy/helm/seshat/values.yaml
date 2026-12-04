@@ -345,6 +345,9 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
+# What the operator role may change while no administrator has chosen in Settings > Role permissions:
+# "as-before" or "operations" (empty = the default of this release, operations). Never overrides a stored choice.
+roleAreasDefault: ""
 extraEnv: []
 extraEnvFrom: []
 extraVolumes: []

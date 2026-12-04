@@ -41,7 +41,7 @@ answer), allows 20 s for the HTTP/2 and TLS handshake, and caps request headers 
 when it is bound to anything but a loopback address Seshat logs a warning at start. Anyone who can
 reach the port can then feed it metrics. Use TLS (and a client CA to require device certificates), the
 allow-list, and a firewall; bind it to `127.0.0.1` when only a local relay talks to it.
-| Targets, subscriptions, allow-list, site, VRF | Inputs, Telemetry; `GET/PUT /api/inputs/telemetry` | none | Admin changes, operator and viewer read. All of it applies immediately. |
+| Targets, subscriptions, allow-list, site, VRF | Inputs, Telemetry; `GET/PUT /api/inputs/telemetry` | none | Admin changes; an operator holding the `inputs` area changes the targets, subscriptions, site and VRF but not the dial-out `dialout_listen` and `allow_list`; viewers read. All of it applies immediately. |
 
 Publishing the port: `compose.yaml` maps `57400:57400` (tcp), the Helm chart exposes it as
 `intake.ports.telemetryDialout` (`{enabled: true, port: 57400}`, a TCP port on the intake Service
@@ -52,6 +52,8 @@ The settings live in the store (key `inputs.telemetry`); no migration is involve
 passwords and client keys are sealed with `SESHAT_SECRET_KEY` (the facility SNMPv3 passphrases use),
 never returned by the API (`password_set` / `tls_key_set` say that one exists) and never written to
 the audit log. On update an empty password keeps the stored one while the target's address is unchanged; `clear_password` removes it. A target saved with another address (a harmless rewrite such as another case, a trailing dot, IPv6 brackets or the default port written out does not count), another protocol, TLS switched off, certificate verification switched off, another CA bundle or server name, or `insecure` turned on keeps neither its password nor its client key (the answer lists `secrets_dropped`): enter them again. Turning TLS or verification on keeps them. The protection applies once every node runs this release.
+
+**Who may aim a target where.** A cloud-metadata address is refused for every caller when the target is saved and when it connects. A loopback or link-local address is for administrators: an operator holding the `inputs` area gets `403 field_admin_only` for it, and a target an operator saves refuses those addresses when it connects (an administrator's own target to a local collector keeps working, also when an operator later edits its other fields). Private (RFC 1918) addresses are allowed. A target that an edge or an edge group dials (`run_on`) needs the separate permission `edges.reach` from an operator, to create, change, move or remove it. See [Role areas](../security.md#role-areas).
 
 ## Dial-in targets
 

@@ -371,6 +371,28 @@ Migration 0332 adds the nullable column `tracker_l3.device_id` (metadata only, n
   nodes read NULL for `device_id` (a minute at a time), and the push sync skips `intervals_l3` (it keeps its state for it and sends the other entities as
   usual) rather than send the bindings without their devices; a snapshot in that state fails and is retried.
 
+### Rolling upgrade: role areas (what an operator may change)
+
+This release makes what the `operator` role may change a set of areas an administrator assigns ([Role areas](security.md#role-areas)). There is no
+migration: the choice is one setting (`auth.role_areas`) and one marker setting, both ignored by a node of the previous release.
+
+- **A node of the previous release** keeps its fixed rules: an operator may change alerting, port classes, the Device Tracker, devices and the inbox
+  there, and nothing else. A mixed cluster is therefore at least as strict as the new rules for the new areas (an operator's write in an
+  area the new default opens answers `403` on an old node and works on a new one, so a load balancer in front can show it intermittently), and **looser**
+  where an administrator took one of those five areas away from operators: the old node still grants it. The Role permissions card, and the
+  answer of `PUT /api/permissions/roles`, say so when a grant drops one of the five; the narrowing applies on every node once all run this release.
+- **From a new node's first start** operators hold the default of the deployment (`operations`, or what `SESHAT_ROLE_AREAS_DEFAULT` says) until an
+  administrator chooses. To start the new nodes with the old behaviour, either set `SESHAT_ROLE_AREAS_DEFAULT=as-before` (Helm: `roleAreasDefault`;
+  package: `seshat.env`) before the first new node starts, or seed the setting in the database before it (`auth.role_areas` =
+  `{"v":1,"operator":{"preset":"as-before"}}`). A value stored by an administrator is never overridden by the variable.
+- **One audit entry per cluster** (`role_areas.default_applied`): the first node to start claims it in a marker setting, writes it, then marks it done; if
+  that node dies in between, the next start (after two minutes) writes it. A later release that changes what a preset grants is announced the same way
+  (`role_areas.preset_changed`).
+- **SQLite mode (peer protocol)**: settings replicate by modification time, last writer wins, and the audit log is per node. A narrowing of operator
+  permissions is therefore only as fast as the replication: after changing it, check the value on every node (`GET /api/permissions`, `version`), and
+  expect the marker and its audit entry once per node, not once per cluster.
+- **Downgrade**: the settings sit unused on a node of the previous release; operators go back to the five areas. Nothing needs undoing.
+
 ## What is shared, SQLite versus PostgreSQL
 
 | Data | PostgreSQL mode (shared database) | SQLite mode (peer protocol) |

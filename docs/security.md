@@ -197,7 +197,7 @@ Four roles for accounts, highest first: **admin > operator > viewer > user**.
 | Role | Sees | Changes |
 |---|---|---|
 | `admin` | Everything, including users, API tokens, the audit log, storage and connector settings | Everything |
-| `operator` | Every console page and endpoint that is not admin-only: dashboard, inputs, packs, devices, routes, destinations, cluster, edges, inbox, Device Tracker (including its settings, sources and lists) | Operational data: adopt, merge and ignore devices, import CSV, mute inbox items, the tracker lists and per-device polling, poll-now, route dry-runs |
+| `operator` | Every console page and endpoint that is not admin-only: dashboard, inputs, packs, devices, routes, destinations, cluster, edges, inbox, Device Tracker (including its settings, sources and lists) | The **areas** an administrator assigns ([Role areas](#role-areas)); by default alerting, port classes, the Device Tracker, devices and the inbox, plus inputs, routes, destinations, edges, connectors, packs, MIBs and the metric-store settings |
 | `viewer` | The same pages and endpoints as `operator`, for every site (a viewer account is not scoped), with secrets shown as names only (`secrets_set`), never values | **Nothing in the console.** Every state-changing request is `403 forbidden` (never an empty list), including the ones an operator may make. Like every account it can change its own password and end its own sessions |
 | `user` | Device Lookup and the account page only, for the sites and tenants it has been given (none when it has none) | Its own password and sessions |
 
@@ -222,6 +222,151 @@ Single sign-on maps groups to roles with `SESHAT_OIDC_ADMIN_GROUPS`, `_OPERATOR_
 `SESHAT_OIDC_DEFAULT_ROLE` (`user`, `operator`, `viewer` or `deny`) covers everyone else. Roles are recomputed at each
 sign-in. The same groups can drive the same three staff roles in every RCV app. The endpoint list per role is in
 `/api/openapi.json` (each summary names the roles it admits).
+
+## Role areas
+
+What an operator may change is a set of **areas**, assigned by an administrator (Settings > Role permissions, or
+`PUT /api/permissions/roles`). An administrator always holds every area; the `viewer` and `user` roles hold none and cannot
+be given any; an API token with the `operator` role holds what operator accounts hold. Reading is not an area: every console
+role reads what it read before, except that the lists an operator needs for its screens in an area it holds (the SNMPv3 user
+names, the engine IDs, the connector configurations; names only, never a secret) are read by the holder of the area and not by a viewer.
+
+| Area | An operator holding it may |
+|---|---|
+| `alerting` | rules, silences, maintenance windows, policies, notification channels, alert settings; acknowledge and close alerts |
+| `port-classes` | port class selectors, overrides and suggestions |
+| `tracker` | Device Tracker settings, polled devices, polling ownership, API sources, watch and approved lists, OUI data, poll now |
+| `devices` | adopt, merge, ignore and import devices |
+| `inbox` | mute unknown OIDs, syslog templates and unknown flow elements |
+| `inputs` | syslog, flow, SNMP and telemetry settings, SNMP engine IDs and SNMPv3 users (secrets are written, never read back) |
+| `routes` | create, replace and delete routes (the route dry-run is open to every operator) |
+| `destinations` | create, replace, delete, test, drain and resume destinations with the built-in formats (not template text, not a `file` destination, and not one that sends to the machine itself, beyond switching it on or off and describing it) |
+| `edges` | edge configuration except its trust sections, resync, edge groups and members |
+| `connectors` | inventory connectors (not their address), SNMP polling profiles (not their community, networks or port), connector test, knowledge-base seed |
+| `packs` | upload, activate, roll back and deactivate packs |
+| `mibs` | upload and delete MIB files |
+| `metric-settings` | the metric store's flush interval and what it records (not `enabled`, the disk budget, the series caps, `pending_mb` or the idle days) |
+
+**Routes and destinations together decide where events go.** An operator holding both can send the whole event stream to any address
+the server may reach (private addresses included). Grant them together on purpose; `as-before` grants neither.
+
+### What an operator gains under the default (`operations`)
+
+The list below is written from the route table by a test, so it is exactly what the code allows. Everything an operator could change
+before (the first five areas) is unchanged and not repeated.
+
+<!-- operator-gains:begin (generated from the route table by a test; SESHAT_WRITE_DOCS=1 rewrites it) -->
+
+| Area | Writes an operator gains | Reads it gains (names only, no secret values) | Still administrators only inside the area |
+|---|---|---|---|
+| `inputs` | `DELETE /api/inputs/snmp/engine-ids/{id}`<br>`DELETE /api/inputs/snmp/v3-users/{name}`<br>`POST /api/inputs/snmp/engine-ids`<br>`POST /api/inputs/snmp/v3-users`<br>`PUT /api/inputs/flow`<br>`PUT /api/inputs/snmp`<br>`PUT /api/inputs/snmp/v3-users/{name}`<br>`PUT /api/inputs/syslog`<br>`PUT /api/inputs/telemetry` | `GET /api/inputs/snmp/engine-ids`<br>`GET /api/inputs/snmp/v3-users` | a target that an edge or edge group dials needs edges.reach; a loopback or link-local address, dialout_listen and allow_list: administrators only (field_admin_only); passthrough on with passthrough_redact_community off: administrators only (field_admin_only) |
+| `routes` | `DELETE /api/routes/{id}`<br>`POST /api/routes`<br>`PUT /api/routes/{id}` | none | a route that sends to a file destination or to one that sends to a loopback or link-local address: administrators only, except switching an existing route on or off (field_admin_only) |
+| `destinations` | `DELETE /api/destinations/{id}`<br>`POST /api/destinations`<br>`POST /api/destinations/{id}/drain`<br>`POST /api/destinations/{id}/resume`<br>`POST /api/destinations/{id}/test`<br>`PUT /api/destinations/{id}` | none | type raw_relay needs destinations.raw-relay; template text (template, settings.body_template), type file (create), a loopback or link-local address, naming any key but enabled and description in a request that edits, and deleting or testing, a destination that is a file or sends to a loopback or link-local address (or a name that does not resolve), and the SNMPv3 user of an snmp_trap destination: administrators only (field_admin_only) |
+| `edges` | `DELETE /api/edge-groups/{id}`<br>`DELETE /api/edge-groups/{id}/members/{edge}`<br>`DELETE /api/edges/{id}/config/syslog/time_zones`<br>`GET /api/edges/{id}/snmp/key (needs edges.reach)`<br>`PATCH /api/edges/{id}/config`<br>`POST /api/edge-groups`<br>`POST /api/edge-groups/{id}/members`<br>`POST /api/edge-groups/{id}/relay (needs edges.reach)`<br>`POST /api/edge-groups/{id}/snmp (needs edges.reach)`<br>`POST /api/edge-groups/{id}/snmp/windows (needs edges.reach)`<br>`POST /api/edges/{id}/config`<br>`POST /api/edges/{id}/config/syslog/time_zones`<br>`POST /api/edges/{id}/relay (needs edges.reach)`<br>`POST /api/edges/{id}/resync`<br>`POST /api/edges/{id}/snmp (needs edges.reach)`<br>`POST /api/edges/{id}/snmp/windows (needs edges.reach)`<br>`PUT /api/edge-groups/{id}`<br>`PUT /api/edges/{id}/config/{section}` | none | sections relay, snmp_read, upstream, outputs and brand, the telemetry allow_list, dialout_listen, dialout_capture_dir and TLS material, and snmp passthrough_redact_community off: administrators only (section_admin_only); `edges.reach` is a separate permission |
+| `connectors` | `POST /api/connectors/{name}/test`<br>`POST /api/kb/seed`<br>`PUT /api/connectors/snmp`<br>`PUT /api/connectors/{name}` | `GET /api/connectors`<br>`GET /api/connectors/snmp`<br>`GET /api/connectors/{name}` | adding or removing a profile and its version, v3_user, community, clear_community, allowed_cidrs and port: administrators only (field_admin_only); csv needs connectors.local-files; url, url_template, seed_url and resolver, and an http connector whose URL has a placeholder in its host: administrators only (field_admin_only) |
+| `packs` | `POST /api/packs`<br>`POST /api/packs/{name}/deactivate`<br>`POST /api/packs/{name}/rollback`<br>`POST /api/packs/{name}/versions/{version}/activate` | none | nothing |
+| `mibs` | `DELETE /api/mibs/upload/{file}`<br>`POST /api/mibs/upload` | none | nothing |
+| `metric-settings` | `PUT /api/metrics/settings` | none | enabled, disk_budget_mb, max_series, max_series_per_device, pending_mb and series_idle_days: administrators only (field_admin_only) |
+
+<!-- operator-gains:end -->
+
+**Presets.** `operations` (the default) grants all of the areas above; `as-before` grants the first five, which are what an operator could
+change before areas existed. Choose either in one click, or tick areas one by one (`custom`). A preset follows the code: a later release
+that changes what `operations` grants changes it for everybody who chose it (or did not choose), and says so once in the audit log
+(`role_areas.preset_changed`, the areas added and removed) and on the Role permissions card ("changed by release x.y.z");
+a `custom` set never changes with a release.
+
+**Default before anyone chooses.** `SESHAT_ROLE_AREAS_DEFAULT=as-before|operations` (Helm `roleAreasDefault`, the package's `seshat.env`)
+sets what operators hold while no setting is stored. It never overrides a stored choice, an invalid value stops the start with a message,
+and the audit entry of the first start and the card say where the default came from.
+
+**Sub-permissions.** Three sensitive parts of an area are in no preset; an administrator ticks them separately:
+`edges.reach` (the relay and SNMP reads or windows through an edge or edge group, and a telemetry dial-in target that an edge or an edge group
+dials), `destinations.raw-relay` (destinations of type `raw_relay`, which can send datagrams with a forged source address) and
+`connectors.local-files` (the `csv` connector, which reads a file of the server). Without them those routes answer
+`403 sub_permission_required`.
+
+**Always administrators**, whatever the areas: users, API tokens, the audit log, sign-in settings, retention and storage,
+branding, setup, integration clients and their tokens, edge enrolment, credential rotation, revocation and CA rotation,
+cluster and edge-group VRRP, BGP and drain, and these permissions. Inside the areas an operator holds, a few things stay with
+administrators too (they answer `403 field_admin_only` or `section_admin_only`, and the refusal is written to the audit log as
+`access.refused`, at most once a minute per caller, code, route and set of refused fields, and ten a minute per caller, code and route). Each is judged on what the request would leave stored, against what is
+stored, never on the fields the request happens to carry:
+
+* edge configuration sections `relay`, `snmp_read`, `upstream`, `outputs` and `brand`, and inside the `telemetry` section the dial-out
+  `allow_list`, `dialout_listen` and TLS material, and inside `snmp` turning `passthrough_redact_community` off: they decide who may reach what
+  from the edge, ship credentials to it and add local destinations;
+* turning on the SNMP passthrough stream while community strings are left in it (`passthrough_redact_community` off);
+* the metric store's `enabled` switch, any change of `disk_budget_mb` (lowering it deletes the oldest history; `0` or a higher value lets it take
+  more disk), of the series caps (`max_series`, `max_series_per_device`), of `pending_mb` and of `series_idle_days`. What stays with an operator
+  is `flush_seconds` and what is recorded (the resolutions, the table paths, the interface lists, the idle heartbeat, the core priority). A field named
+  twice, in any case, is refused for everybody;
+* the server's streaming-telemetry dial-out listener: `dialout_listen` and `allow_list` (who may connect, where it listens), like the edge's;
+* template text: a destination's `template` (format `template`; the text is kept under other formats too) and a webhook's `settings.body_template` are
+  Go templates that run on the delivery path for every event. An operator creates no destination with one and changes no text of one; the text of each of those fields must stay exactly what is stored (empty included: taking an administrator's
+  template away, or moving a `template`-format destination to another format, changes what it sends and is refused with `403 field_admin_only`); every other
+  field of such a destination stays editable. The render limits (an output of 1 MiB per event, a
+  budget of steps and bytes, a wall-clock backstop of two seconds) are there to catch an administrator's mistake, not to hold an operator off: a template
+  can still use up to the clock for every event. An operator gains destinations with the built-in formats;
+* a destination of type `file` (it writes on the server's disk) and a destination whose stored target is loopback or link-local, or a name that does not
+  resolve (it may be local): an operator creates no file destination, and a request of an operator that edits one of these may name **only the keys
+  `enabled` and `description`** (and `name` and `type` when they say what is stored). Any other key, whatever its value and in any case, answers
+  `403 field_admin_only` naming the keys: nothing is compared, so a console form that sends the whole document back is refused too (the console shows
+  such a destination read-only except for those two). An operator may not delete, test or convert them, and may not create or change a route that sends to
+  one (an existing route that sends there can be switched on or off or deleted). Drain and resume stay open;
+* SNMP polling profiles: adding or removing a profile and changing its version, SNMPv3 user, community (set or cleared), `allowed_cidrs` or
+  `port`. Everyone, administrators included, is also held to the 0.13.0 rule that a kept community never follows a widened range or another
+  port (`422 credential_scope`: enter the community again); an operator who tries to change these fields gets `403 field_admin_only` first, so
+  the answer never reveals whether a community is stored;
+* where a connector calls: its `url`, `url_template`, `seed_url` and DNS `resolver`. An operator keeps the mappings, the on/off switch, the timeout,
+  the test and the seed of what an administrator pointed it at. An `http` connector whose URL has a placeholder in its host sends its credential
+  to every device address looked up (0.13.0 documents that exposure; an address allow-list may relax this later): an operator cannot test or seed one;
+* a destination of type `snmp_trap` that names a stored SNMPv3 user (`settings.v3.user`): an operator may not set or change the user, nor change the
+  address or version of such a destination;
+* where a destination or a telemetry dial-in target sends, see "Addresses" below.
+
+**Addresses.** A cloud-metadata address (the AWS, Azure, Alibaba and Oracle ones, also written as an IPv4-mapped, 6to4 or NAT64 IPv6 address that carries it) is refused for every caller, at save and again when the connection is made, for every destination type
+and for dial-in targets (a name that resolves to one is refused too; `SESHAT_ALLOW_LOCAL_TARGETS` never lifts this). Loopback and link-local
+addresses are for administrators for the destinations that dial a TCP or UDP address themselves (syslog, syslog relay, raw relay, Beats, Kafka, SNMP
+trap, Influx over UDP) and for telemetry dial-in targets: an operator gets `403 field_admin_only` when it saves or tests one, what it saves refuses
+those addresses when it connects, and an administrator's own destination to `127.0.0.1` keeps working, also when an operator later switches it on or off or describes it. **A destination whose stored target is loopback or link-local (or a name that does not resolve, which counts as local for a destination an administrator saved; one an operator saved stays its own to fix), and every `file` destination, is the administrators'**: a request of an operator
+names only `enabled` and `description` there (drain and resume stay open; a test, a delete, a conversion to another type and any other key answer `403 field_admin_only`, and so does a route of the operator's own that sends to it), because what an operator could write there would be the bytes that reach a local service the
+administrator chose. Addresses are judged as the machine reads them: `127.000.000.001`, `0x7f.1`, `2130706433`, `LOCALHOST`, `[::1]` and
+`[::ffff:127.0.0.1]` are all loopback. Every name is looked up once in a short while, under the request that asked, a few lookups at a time for the whole server; whatever a destination an operator saves or edits (that is not the administrators') is marked, so a name that is later pointed at a local address is refused when the sender connects. HTTP destinations and connectors refuse loopback and link-local for everybody unless the instance-wide
+`SESHAT_ALLOW_LOCAL_TARGETS=1` switch is on (which also lifts the operator rule above). **Private (RFC 1918) addresses stay allowed for operators**: reaching
+your internal collectors is what the area is for.
+
+**Secrets stay write-only.** Operators write secrets exactly as administrators do and never read a value back: the API
+returns names (`secrets_set`, `*_set`) or `***`. A stored credential also stays with the address it was stored for: changing
+the address of a connector, destination or telemetry target drops what was stored for it, for everyone (the 0.13.0 rule; a weaker transport counts as another address, and the answer lists `secrets_dropped`).
+
+**Scoped operators.** An operator limited to some sites or tenants (a single-sign-on scope, or a scoped token) is refused every
+area that changes global objects (`inputs`, `routes`, `destinations`, `edges`, `connectors`, `packs`, `mibs`,
+`metric-settings`) with `403 out_of_scope`, and `GET /api/me` leaves those areas out of its list. What it could change before (alerting configuration is already refused to it, and
+the tracker and device areas keep their documented behaviour) is unchanged.
+
+**Refusals.** A route an operator does not hold answers `403 forbidden`, never an empty list. A node that cannot read the permissions answers
+an operator `503 permissions_unavailable` (not a 403 that would say the area is missing): at cold start with an unreadable store, when a value it
+read has been unreadable for more than five minutes, or when the stored value cannot be read by this release (the card says so). Administrators
+and the other roles are not affected. The administrator's table of routes, with the access and area of each, is in `GET /api/permissions`;
+`/api/openapi.json` names the area of each operation (`x-seshat-access`); `GET /api/me` lists the areas and sub-permissions of the signed-in
+account, which the web console uses to hide what would only fail (it asks again on a refusal, when the window gets focus and every minute).
+
+**Changing them.** `GET /api/permissions` returns a `version`; `PUT /api/permissions/roles` must send it (in the body or `If-Match`):
+`428` without one, `409 settings_changed` when somebody changed the permissions meanwhile (the card reloads). A change that takes one of the
+five original areas away from operators answers a notice: an older node of a mixed cluster still grants it until every node runs this release.
+
+**Upgrades.** The default for operators is `operations`, also for existing operator accounts and tokens: nobody has to choose it, and it
+applies from the first start of the first upgraded node, not from the last. To keep the previous behaviour, either set
+`SESHAT_ROLE_AREAS_DEFAULT=as-before` before the first upgraded node starts, or store the choice before it (`auth.role_areas` =
+`{"v":1,"operator":{"preset":"as-before"}}`; a node of 0.13.1 ignores the row), or choose **As before** after: until then the window is from the first
+upgraded node's start to the administrator's choice. The first node to start writes one audit entry, `role_areas.default_applied`, with the areas
+operators now hold and how many operator accounts and tokens exist (claimed as pending and marked done once written, taken over by the next start if
+that node died in between). Every change is audited as `role_areas.update`. During a rolling upgrade a node still on the older version keeps the older rules
+(see the HA guide), so an operator may see an intermittent `403` on the new areas until the last node is upgraded. A node that cannot read the setting at start grants operators
+nothing. A node of an earlier version that saves a destination (any edit of it) writes it back without its `no_local` mark: until the destination is saved
+again on an upgraded node, it is no longer refused loopback and link-local addresses when it connects. Finish the rolling upgrade before operators edit
+destinations, or save the destination again afterwards. The change reaches every node within a few seconds. Review operator tokens (their age, scope and expiry) before leaving the default in place.
 
 ## Accounts and what they can see in Device Lookup
 

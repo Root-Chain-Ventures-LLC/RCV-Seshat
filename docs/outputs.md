@@ -106,7 +106,7 @@ A destination has a `type` and the following common settings. Names are lower-ca
 | `enabled` | disabled destinations do not run; their queue stays on disk |
 | `content` | `enriched` (the schema document, default), `raw` (the original datagram, raw relay only) or `both` (the schema document with the original datagram in `event.original`: text as is, binary as `0x` hex) |
 | `format` | `ecs-json` (default), `raw`, `syslog-5424`, `cef`, `leef`, `template` |
-| `template` | a Go `text/template` over the event as nested maps (`{{.host.name}}`, `{{.seshat.trap.name}}`, `{{._brand.org_name}}`, functions `json upper lower join`). On `elasticsearch`/OpenSearch and `beats` destinations every interpolated string is escaped for the inside of a JSON string (quote, backslash, control characters, line and paragraph separators), `{{json .x}}` still emits a complete quoted value, and the output must be exactly one JSON object: it is compacted to one line, and anything else (a second object, trailing text, an unquoted raw value that is not JSON) is a render error, the event is counted `rejected` with the reason in `last_error` and is never sent. Other destination types receive the template output exactly as written |
+| `template` | (administrators write and change it) a Go `text/template` over the event as nested maps (`{{.host.name}}`, `{{.seshat.trap.name}}`, `{{._brand.org_name}}`, functions `json upper lower join`). On `elasticsearch`/OpenSearch and `beats` destinations every interpolated string is escaped for the inside of a JSON string (quote, backslash, control characters, line and paragraph separators), `{{json .x}}` still emits a complete quoted value, and the output must be exactly one JSON object: it is compacted to one line, and anything else (a second object, trailing text, an unquoted raw value that is not JSON) is a render error, the event is counted `rejected` with the reason in `last_error` and is never sent. Other destination types receive the template output exactly as written |
 | `fields.include` / `fields.exclude` | dotted field paths to keep or drop (ecs-json and template). `@timestamp` is always kept. `seshat.route` is only present when an include list names it |
 | `format_options` | `facility` (0-23, default 16), `app_name` (default `seshat`), `pen` (see syslog), `enrich` (`snmp_trap` and `syslog_relay` only, see NMS forwarding), `provenance` (`compact` keeps `seshat.enrichment.fields` and `seshat.enrichment.origins` in ecs-json and template documents; `off` leaves them out to save bytes. New destinations default to `compact`; destinations that existed at the upgrade that introduced it were set to `off` once so their documents did not change; see `docs/inspector.md`) |
 | `batching` | `max_events` (500), `max_bytes` (4 MiB), `max_wait` (`1s`), `low_latency` (send as soon as an event is available) |
@@ -164,10 +164,22 @@ next save). Prefer a header or the named secrets over URL parameters, and never 
 the URL path. Errors, the **Test** result, `last_error` and log lines show URLs with these values
 masked.
 
-**Network guard.** Destination URLs are checked when you save them and again when the connection is
-made: loopback, link-local, unspecified and cloud-metadata addresses are refused (private RFC 1918
-ranges are fine). An administrator who really wants a local target (for example an OpenSearch on the
-same host) starts Seshat with `SESHAT_ALLOW_LOCAL_TARGETS=1`; the error names this variable. HTTP
+**Network guard.** Every destination is checked when you save it and again when the connection is made, on the address
+actually used (a name that resolves to a blocked address is refused too). Cloud-metadata addresses are refused for every
+destination and every caller, whatever the type and whatever `SESHAT_ALLOW_LOCAL_TARGETS` says. HTTP destinations
+(webhook, Splunk HEC, Elasticsearch, Prometheus, OTLP, Influx over HTTP) also refuse loopback, link-local and unspecified
+addresses; an administrator who really wants a local target (for example an OpenSearch on the same host) starts Seshat with
+`SESHAT_ALLOW_LOCAL_TARGETS=1`; the error names this variable. The destinations that dial a TCP or UDP address themselves
+(syslog, syslog relay, raw relay, Beats, Kafka, SNMP trap, Influx over UDP) may be aimed at loopback and link-local
+addresses **by an administrator only**: an operator gets `403 field_admin_only` when it saves or tests one, the destination it
+saves is marked and refuses those addresses when it connects, and an administrator's own destination to `127.0.0.1` keeps
+working, also when an operator later switches it on or off or describes it: a request of an operator that edits a destination that sends to loopback or link-local (or to a name an administrator saved that does not resolve), or a `file` destination, may name only `enabled` and `description` (and `name` and `type` when they say what is stored); any other key answers `403 field_admin_only`, whatever its value. An operator does not create a `file` destination, and does not create or change a route that sends to one of these. Whatever else an operator saves is marked, address changed or not, so a name that is later pointed at a local address is refused when the sender connects. Private (RFC 1918) addresses are
+allowed for everybody: reaching your internal collectors is what the destinations area is for.
+
+**Template text is the administrator's.** An operator creates destinations with the built-in formats; it does not write or change the text of a template: the `template` of a destination (format `template`) and the `body_template` of a webhook (`403 field_admin_only` names the field). The text must stay exactly what is stored, empty included (taking an administrator's template away, or moving a template-format destination to another format, is refused too); every other field of such a destination stays editable. A template runs on the delivery path for every event, so its text is code. The limits below are there to catch a mistake in an administrator's template; they do not make a template safe to hand to anybody else, and a template can still use up to the clock for every event. A template that is saved (or whose text is changed) is refused when it is longer than 16 KiB, uses `define`, `template` or `block`, ranges over a number, a
+literal or a function result, nests ranges deeper than two, nests parentheses deeper than four, assigns a variable twice, or gives `printf` a format that is not a
+literal or has a width or precision above 256; and every render, of every stored template, is held to an output of 1 MiB per event, a budget of steps and bytes
+spent by each function call and range iteration (the budget does not weigh every action, so it bounds the work only roughly), and a wall-clock backstop of two seconds. The budget is 50,000 steps and 16 MiB handled: one step per function call, per range iteration, per template run and per call of `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `index`, `slice` or `len`; it fits the 7,000 varbinds of one maximal trap. An event that goes over fails for that destination only, with the reason in `last_error`, and is counted as rejected; nothing else stops. `call` is not available. A template stored before these rules stays editable as long as its text is not changed, and one stored with `define` is bounded the same way. The `body_template` of a webhook is not bounded by this mechanism. HTTP
 redirects are followed only within the same scheme, host and port, so an `Authorization` header, an
 API key header or the event batch is never forwarded to another host; a redirect to somewhere else
 counts as a failed delivery (point the destination at the final URL).
@@ -984,7 +996,7 @@ failures), `paused` (drained), `disabled` or `invalid` (its stored configuration
 
 ## API
 
-Administrators write, operators and viewers read, users get 403.
+Administrators write, and so do operators holding the `routes` and `destinations` areas (the route dry-run is open to every operator); other operators and viewers read; users get 403. Routes and destinations together decide where events go: an operator holding both can send the event stream to any address the server may reach, so grant them together on purpose (docs/security.md, Role areas).
 
 | Method and path | |
 |---|---|
