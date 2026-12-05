@@ -110,6 +110,12 @@ raw-relay what an edge received.
   `apply_extended` and few `apply_opened`/`apply_closed`; the same figures are the `seshat_tracker_apply_*` Prometheus series
   (observations by kind and by path, statements, changes by kind and action, phase times). And the `outcome` (`ok`, `idle_aborted`,
   `body_cut_off` (the connection broke, or the 5 minutes ran out), `busy`, `error`, `canceled`, `bad_request`, `partial`). The
+  line also says how the request was sent (`chunked`, or `declared_length` when it declared one) and when its body came: `first_body_byte`
+  and `last_body_byte`, in time after the request began, or `no_body_byte` when none came. `last_body_byte` is the time of the
+  last read that returned data, not the time the edge sent its last byte. For a body larger than the read-ahead buffer
+  (`body_over_buffer` is true) the server reads the rest of the body only after it holds the edge's lock, so the time it waited
+  for the edge's previous request (`lock_wait`) is inside that interval, and the edge's transport was held by flow control
+  meanwhile. A late `last_body_byte` on such a request does not by itself mean that the sender stalled. The
   limit is per edge and outcome, so a `busy` line does not hide the slow `ok` one that caused it. Prometheus, per node:
   `seshat_edge_stream_request_duration_seconds{outcome}` (histogram), `seshat_edge_stream_busy_total` (503 busy: the lock wait
   of 10 s ran out) and `seshat_edge_stream_idle_body_aborted_total`. They count requests taken on that node, including those
@@ -189,6 +195,49 @@ the reply carries the dedup mark and a hint when a new configuration or a certif
 `GET /config`, `GET /packs`, `GET /kb/snapshot?site=` (an edge can only read its own site and VRF: the snapshot holds
 exactly the devices its events are looked up in) and the
 public `GET /ca`. `config`, `packs` and `kb/snapshot` honour `If-None-Match` and answer `304`. The snapshot's etag covers the devices' content, not their last-seen and write times, so it moves when a device changes (or the server's stale verdict for it does; a device counts as stale once its refresh time is 15 minutes past, so a routine refresh never flips it), not at every checkpoint or re-poll. The order of a device's lists counts (the first hostname names a device, the first address is its lookup address). The server keeps what it parsed of each device between builds (one copy of the document plus about 1 KB per device, per site and VRF, until it restarts). With several nodes, a device that goes stale can show two etags for a moment (up to the cache lifetime of 15 s plus clock skew between the nodes), which costs one extra download. On an edge, `seshat.enrichment.kb_observed_at` is therefore the newest observation the edge holds, the stale verdict reaches it at the next KB sync (about 5 minutes) rather than on its own clock, and an edge cut off from its server keeps its last verdict. Events sent to the server are re-enriched there (the device and enrichment blocks of edge events are cleared and stamped again), so only the edge's local outputs see this.
+
+### An upload that sits idle (`idle_aborted`)
+
+The server waits 15 seconds for the next byte of a stream request's body; when none comes it answers `408` (`idle_body`), takes
+nothing of that request and counts it as `idle_aborted`. The edge resends the batch, so nothing is lost, but the request is
+wasted work and the line `slow edge stream request` names it. To read one:
+
+- `no_body_byte`, or a `last_body_byte` far before `total`: the sender stopped writing while the request was open. Check the
+  edge's side (its log, its host's load and clock, whether the same moment is a sync round or a reconnect of the control channel).
+  With `bytes` of a few bytes (the start of a compression stream) the edge opened the request and wrote no record.
+- A `last_body_byte` close to `total`, or `body_wait` small: the bytes kept arriving and the time went elsewhere (`lock_wait`,
+  `processing`).
+- `declared_length` or `chunked` tell a client that is not the edge from the edge: the edge always sends chunked bodies.
+
+**What was and was not established.** The cause of the stall seen in one deployment (an upload that sends a few bytes or none
+and then nothing for 20 seconds or more, about every five minutes) has not been reproduced from the code, and is not known. What
+this change does, from the edge release that carries it on:
+
+- The packs and the knowledge-base snapshot are downloaded on connections of their own, so a large download never shares a
+  connection with the event stream. This is a precaution; it is not shown to have been the cause.
+- A stream request is only started when its first record is ready: an edge with nothing to send makes none, and nothing, not even
+  the compression header, is written before the first record.
+- If the edge takes no record into an open request body for 5 seconds, it ends that body cleanly with what it has written, so the
+  server acknowledges those records instead of answering `408`, and sends the rest in a new request at once. The server
+  acknowledges by sequence number, the edge sends only the records above the acknowledged number, and the server drops a record it
+  has already taken, so a record that was acknowledged is not sent again and one that arrives twice is stored once. It logs one line a minute at most (`an upload was waiting for its next record`) with how long it waited and the bytes and records
+  written.
+- Both ends now log when the bytes came. The server line is described above. The edge logs, in two separate slots, when an upload
+  was refused or failed (any answer but `200`, a `408` included, or any error other than a cancellation: one line a minute at
+  most, `an upload was refused or failed`), and when a `200` took longer than 3 seconds (one line in ten minutes at most, `an
+  upload took long`, with `slow_uploads`, how many such uploads there were since the last line, so a large batch on a slow uplink
+  does not hide a refusal). An upload that was cancelled (a pipeline restart, a shutdown) is not logged. Fields: `status`,
+  `total`, `proto` (`h2` or `http/1.1`), `conn_reused`, `conn_idle`, `headers_written`, `body_bytes_taken` (what the
+  HTTP transport took from the body), `body_bytes_produced`, `body_writer_done`, `body_last_read` (when the transport last took
+  some, after the request began), `first_response_byte`, `records_in_body`, `records_in_request` and `error` (the path and query
+  of the server's address are masked in it). Read together
+  with the server's line: bytes taken that stop short of the body, with an old `body_last_read`, mean the transport stopped
+  sending (a connection or a flow-control window between the edge and the server); `body_writer_done` false with nothing waiting
+  means the edge's writer stopped; a late `first_response_byte` means the server was slow to answer.
+
+What it does not do: it cannot end a request whose body the transport itself has stopped sending. The change needs the edge to be
+upgraded; the new fields of the server line come with the server. An older edge with a newer server, or the reverse, works: the
+stream's format does not change.
 
 ### With several server nodes
 
@@ -789,6 +838,52 @@ the one in its newest heartbeat on any node, so `control_connected` reads the sa
 differs by design: `this` on the node that holds the channel). Earlier releases
 reported only what the answering node held, so an edge whose control request had landed on another replica read
 as not connected while it was online and polling.
+
+### Behind a buffering proxy
+
+The control channel is one long response that the server writes to as it has something to say. A reverse proxy that
+holds a response back until it is complete (buffers it) keeps the server's hello and its keep-alives from the edge. The
+server asks proxies not to (`X-Accel-Buffering: no`, which nginx honours), but not every proxy does, and a setting of the
+proxy can override it. The edge then falls back to long polls, which work through any proxy: the server holds each poll
+until it has a request for the edge or for 25 seconds, and the edge asks again at once (never faster than once a second).
+
+What polling costs: nothing but time. A request for the edge waits for the poll that is open, which is at most the hold,
+and the edge is never without a poll open, so a request is delivered as soon as the server has it. There is no extra load
+worth the name (one request a second at most, while there is nothing to say: one every 25 seconds).
+
+How the edge goes back: it remembers that the streamed form did not get through, and tries it again later, each time
+after twice the wait of the last (10 minutes, 20, 40, 80, 160, then every 4 hours). A server of this release answers a
+test request (the hello of a streamed response and nothing else), so the edge runs the test beside the poll: the control
+channel has no gap while it is made, and the edge switches only when the hello of the test arrived in time. Against a
+server of an earlier release the poll is ended for each attempt, which leaves the edge without a control channel for the
+ten seconds it waits for the hello. The memory is not kept across a restart of the edge, and a change of the server's
+address, the edge's certificate or its stream token starts it again from the first attempt. An edge may have at most two of
+these test requests open at once; a third is refused with `429` at once, and the edge reads that refusal as no result (it counts no failure, does not lengthen its wait, and asks again at a poll end after a minute).
+
+What a caller is told when the edge switches form: a request that was waiting for the edge when the new connection
+arrived moves to it and is delivered once, and the caller keeps waiting for the answer. A request that the old
+connection had already taken is answered by the edge on whichever connection it likes; if the old connection ends before
+that, the caller is told at once that the connection ended and the request may have reached the edge. A request that was
+still waiting when its connection ended with nothing to take its place (or when the connection it moved to ended before
+writing it) is reported as not sent, and a request addressed to a group may then be asked of another member. A request that was in flight at the moment of a planned switch from the poll to the streamed form (delivered by the poll, answer still awaited) can be reported as "may have reached it" although the edge answers it afterwards.
+
+The Edges page shows it once, instead of a log line at every attempt: the control channel line of an edge reads
+`polling: the streamed answer does not get through ...` with the time of the next attempt, and in `GET /api/edges` the
+fields `control_mode` (`streamed` or `polling`), `control_mode_note` and `control_next_attempt` say the same (absent for an
+edge of an earlier release). The edge's own status page and `/api/status` carry `control_mode`, `control_note` and
+`control_next_attempt`. The edge logs the failure once, and again when the streamed form works.
+
+To let the streamed form through, turn response buffering off for the control path (`/api/edge/v1/control`) of the server and
+make the proxy's read timeout for responses longer than the server's keep-alive (15 seconds), so a response that is quiet
+for that long between keep-alives is not cut:
+
+- nginx: in the `location` of that path, `proxy_buffering off;` (the `X-Accel-Buffering: no` the server sends does the same
+  unless the configuration says `proxy_ignore_headers X-Accel-Buffering`), `proxy_http_version 1.1;` and
+  `proxy_read_timeout 120s;`.
+- Caddy: `reverse_proxy` with `flush_interval -1` (flush every write at once), and a `transport http` block with
+  `response_header_timeout` and `read_timeout` of 120 seconds or more.
+- A proxy in front of that one (a load balancer, a web application firewall, a CDN) has the same two settings under its own
+  names: streaming (no response buffering) for this path, and an idle or read timeout above 15 seconds.
 
 ## Backlog: edge sender, link or server
 
