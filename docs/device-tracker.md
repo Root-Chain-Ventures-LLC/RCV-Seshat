@@ -746,6 +746,13 @@ curl -X POST .../api/tracker/api-sources/branch-unifi/poll     # read now; retur
 curl .../api/tracker/api-profiles                             # shipped profiles and their parameters
 ```
 
+The `base_url` is shown as `scheme://[user:***@]host:port/***` on every read, for every role (the list, the answer to a save and to a
+poll, the audit trail): its path and query, a reverse-proxy prefix or a token in them, are a secret as a whole. Send the form you read
+back to keep them, a full URL to replace them; a `***` anywhere else in the path or query is refused, and so is the shown form with
+another scheme, user, host or port than the stored one (enter the full URL). `last_error` and the log show a failed request's URL as
+`scheme://host:port/***`. A path that literally contains `***` is written percent-encoded (`%2A%2A%2A`); a user name in the URL is
+shown (only a password is hidden), so a token does not belong in the user-name position.
+
 The credential is sealed with the secret key and never returned (`secret_set` says whether one is stored). Leaving `secret`
 out of an update keeps it, with these exceptions: `"clear_secret": true` removes it, and an update that **re-points the source**
 (another `profile`, another base URL scheme, host or port, or another `username`) drops it unless the same request supplies a new

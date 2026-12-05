@@ -118,7 +118,11 @@ How it fits together:
 1. **Subscribe.** `POST /api/integrations/subscriptions` with `{"name": "...", "filter": {"kinds": ["tracker.move"], "sites": ["..."]}, "url": "https://...", "secret": "..."}`.
    A client manages only its own subscriptions, at most 5 by default (the administrator sets the default and a
    per-client limit). An administrator can list and manage every client's, and sees which client owns each. The secret
-   is write-only; leave it out and Seshat generates one and shows it once.
+   is write-only; leave it out and Seshat generates one and shows it once. **The path and query of the webhook URL are a
+   secret as a whole**: every read, the client's and the administrator's, shows `https://host:port/***`, and so do the failure
+   text of a delivery and the log. Send the form you read back to keep the stored path and query, a full URL to replace them; a
+   `***` anywhere else in the path or query is refused, and so is the shown form with another scheme, user, host or port than the stored
+   one. A client that does not change the URL leaves `url` out.
 2. **Scope.** The client's scope always applies and a filter can only narrow it. **A client with no scope receives
    nothing**, the same deny-all rule as the tracker capabilities.
 3. **Receive.** Seshat `POST`s batches of up to 100 events, signed with `X-Seshat-Signature: sha256=<hex>` (HMAC-SHA256 of

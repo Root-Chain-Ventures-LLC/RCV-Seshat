@@ -111,13 +111,35 @@ one. To remove one, press **Clear** next to the field (API: `clear_token`, `clea
 `clear_auth_value` set to `true`, or the secret itself as `null`); the *set* flags in the view
 always reflect what is stored. A stored secret stays with the address it was stored for: when the URL
 now points at another scheme, host, port or user, a blank token or auth value is **not** kept (the
-answer lists `secrets_dropped`; enter it again), a `***` in a URL is refused, and **Test** with unsaved
+answer lists `secrets_dropped`; enter it again), the shown form of a URL (`https://host:port/***`) is refused, and **Test** with unsaved
 values for another address never uses a stored secret (`secrets_not_used`). Order of asking: NetBox, Nautobot, CSV, HTTP, reverse DNS.
 
-A credential inside a URL (`url`, `url_template`, `seed_url`: the `user:password@` part or a
-`token`, `api_key`, `secret`, `signature` ... query value) is a secret as well: sealed at rest,
-shown as `***` (send the `***` back to keep it), and masked in test messages and logs. Prefer the
-auth header over a token in the URL.
+**The path and query of a connector URL are a secret as a whole** (`url` of NetBox and Nautobot, `url_template` and
+`seed_url` of the HTTP connector; a credential in the URL, the `user:password@` part or a `token`, `api_key`,
+`secret`, `signature` ... query value, is one too). Every read, for every role that may read connectors, administrators
+included, shows the URL as `https://host:port/***` (a password in the user info as `user:***@`), in lists, single reads, the answer
+to a save and the audit trail. The rule is the one of the destination URLs (docs/outputs.md):
+
+* **Keeping.** Send the form you read back (`https://host:port/***`) and the stored path and query stay. The
+  console shows the same text and says the path is kept.
+* **Replacing.** Send the full URL.
+* **Half-edited is refused.** A path or query that contains `***` but is not exactly the shown form (`/x/***`, `?token=***`) is a field
+  error: send the form as shown or the full URL. Nothing is stored from it.
+* **A kept path stays with its address.** If the scheme, user, host or port you send differs from the stored one, the request is
+  refused (a **Test** of unsaved values too) and you enter the full URL.
+* **A URL template** (`url_template`) is judged as text: the part before the first `/`, `?` or `#` after `://` is its address and stays
+  visible, with a placeholder in it (`https://{ip}:8443/***`) as it is; the rest of the template, a `{ip}` in its path or query
+  included, is hidden as a whole. A template with nothing after its address is shown whole.
+* A URL with nothing after the address has nothing to keep and is shown whole.
+* **What errors hide.** Test messages, errors and log lines show a URL as `scheme://host:port/***`, and an echo of the configured path
+  pieces (8 characters or more) is hidden as well. What is not hidden there: a path piece shorter than 8 characters echoed in free
+  text outside a URL (the shown form of the URL itself always hides the whole path).
+* A path that literally contains `***` cannot be saved as typed; write it percent-encoded (`%2A%2A%2A`).
+* **A user name in the URL is not hidden**, only a password: `https://name@host/path` is shown as `https://name@host/***`. Do not put
+  a token in the user-name position; use the auth header or the password position.
+* The stored form is unchanged: the path and query are written as typed (a query credential sealed as before).
+
+Prefer the auth header over a token in the URL.
 
 The address of a connector is its URL's scheme, host, port and user (connectors have no separate TLS
 options): changing the scheme, even between `http` and `https` on explicit ports, counts as another
