@@ -235,9 +235,65 @@ this change does, from the edge release that carries it on:
   sending (a connection or a flow-control window between the edge and the server); `body_writer_done` false with nothing waiting
   means the edge's writer stopped; a late `first_response_byte` means the server was slow to answer.
 
-What it does not do: it cannot end a request whose body the transport itself has stopped sending. The change needs the edge to be
+What it does not do: it cannot end a request whose body the transport itself has stopped sending while the connection is still acknowledged (the section below covers a connection that is not). The change needs the edge to be
 upgraded; the new fields of the server line come with the server. An older edge with a newer server, or the reverse, works: the
 stream's format does not change.
+
+**A connection whose path changed under it.** One cause of an `idle_aborted` that is not in Seshat at all: between the edge and
+the server sits a load balancer, a reverse proxy or a NAT, and for a few seconds the network path under an established
+connection changes (the address in front of the proxy is answered by another node, a failover moves it, a NAT entry expires).
+The packets of that connection then go where no connection state exists. A request in flight has its first bytes at the server
+and then nothing: the edge has already handed the whole body to its operating system and waits for an answer, and the server
+answers `408` after its idle wait of 15 seconds. New connections work at once, so every other upload goes on. Nothing is lost
+(the edge sends the batch again), but each such upload costs about twenty seconds. How to recognise it:
+
+- In the server's `slow edge stream request` warning: a `first_body_byte` early, a `last_body_byte` early too (a little after the first),
+  then nothing until `body_wait` reaches the idle wait; `outcome` is `idle_aborted`. Often several at once, and on a schedule.
+- In the edge's `an upload was refused or failed` line: `body_writer_done` is `true` (the edge finished writing) and, for a body that fits the socket buffers,
+  `body_bytes_taken` equals `body_bytes_produced` (the transport took the whole body); there is no `first_response_byte`, and the line's `cause` field
+  says `connection given up: sent data not acknowledged`.
+
+What the edge does about it, from the edge release that carries it on. On the connections it opens to the server it asks the
+operating system to give a connection up when data it has sent stays unacknowledged for 10 seconds: on Linux the socket option
+`TCP_USER_TIMEOUT`. It also turns TCP keep-alive on with a matching setting, so an idle connection in such a black hole fails within
+about the same time. Each kind of connection has its own policy:
+
+| Connections | User timeout | Keep-alive (idle, interval, probes) with the default |
+|---|---|---|
+| uploads (the event stream, heartbeat, configuration), the control-channel probes, the enrolment | the setting (10 s) | 7 s, 1 s, 3 |
+| the control channel (streamed and long poll) and the sync round's downloads (packs, device snapshot) | three times the setting, at most 60 s (30 s) | 15 s, 5 s, 3 |
+| the relay (an operator's session through the edge) | none | the system's defaults, as before |
+
+A reconnect of the control channel, or the restart of a download at the next sync round, is cheap, but should not happen at every
+short network blip, so those connections tolerate three times as much. A relay session is an interactive session that cannot be
+resumed, so it is never given up by this option: it survives a pause of the path as it always did. The worst case for a request
+in flight is the setting itself plus the kernel's timer granularity (a fraction of a second); for an idle connection it is the
+first probe's wait plus three intervals, equal to the setting (10 seconds with the default, 4 seconds at the smallest setting of 2).
+When a connection is given up this way, the upload is sent again at once on a new connection, without the usual back-off, and
+only once in a row: if that request is given up too, the normal back-off applies, so a path that is really down is not hammered.
+What the server acknowledged by sequence number is not sent again. The immediate retry is not counted in the retry counter, and the
+link shows `offline` for the moment between the failure and the retry's acknowledgement. The edge's trace line names the cause in its
+`cause` field.
+
+**What the limit counts.** Time without an ACKNOWLEDGEMENT of sent data, which a slow but live path does not accumulate: it
+acknowledges what it receives, so a slow upload, however long it takes, is not cut. It also counts the time during which the other
+side takes no more data: while a receiver's window is closed (it has stopped reading, and its buffers are full) the kernel counts the
+age of the oldest unsent data, so a server or a proxy that stops reading an upload for longer than the setting ends that connection,
+and the upload is then sent again. A server of this release can leave a large upload unread for up to 10 seconds (it waits at most
+that long for the edge's previous request to end before it reads a body that did not fit its read-ahead buffer, which happens for a
+body over 16 MiB on the wire, or when the node's read-ahead memory is spent), and it answers `503` after that wait in any case. If a
+proxy or server in front of the edges stops reading an upload for longer than that as a matter of course, raise the setting (up to
+60 seconds) or switch it off.
+
+The setting is local to the edge, not part of the configuration the server pushes: `SESHAT_EDGE_USER_TIMEOUT`, a duration from 2
+seconds to 60 seconds (default `10s`; `0` switches the option and the keep-alive settings it sets off, and every connection is made
+as before). A value outside the range is refused at start, as a bad value of the other `SESHAT_EDGE_*` settings is (it fails the
+configuration for every role). The enrolment command run by hand uses the default. On a platform without the socket option (anything
+but Linux) the edge starts and works as before; it only sets the keep-alive values. The path change itself is a matter for the
+network: this only limits what it costs an upload. The edge must be upgraded to get it; an older edge and a newer server, or the
+reverse, work together (nothing on the wire changes). It does not shorten the wait for the answer of an upload whose body is already
+complete: the general response timeout already bounds that, a shorter one would cut a slow server, and the user timeout covers the
+black hole.
 
 ### With several server nodes
 
@@ -669,13 +725,37 @@ Edges page, drawer, **Relay** (or `POST /api/edges/{id}/config` with a `relay` b
 | `mode` | `off` (the default), `read` (accepts sessions that declare read intent only) or `read+write`. |
 | `allow` | `address:port`, `cidr:port`, or `name@cidr:port` (a host name **pinned to the network its addresses must be in**); an IPv6 address or network goes in brackets. A bare `name:port` is refused: a name alone would let whatever DNS answers decide where the edge connects. **Empty list = relay disabled**, whatever the mode. The client can never add to it. The edge's own address is not excluded: a network that covers it (or loopback) lets a session reach the edge box's own services. The Edges page warns about entries broader than a /8 (IPv6: /16), entries covering loopback and the default status-page port. |
 | `limits.max_streams` | Concurrent sessions on this edge (default 4, at most 64). |
-| `limits.max_bytes` | Bytes in both directions together, per session (default 1 GiB). |
+| `limits.max_bytes` | Bytes in both directions together, per session (default 1 GiB; see [What the byte limit counts](#what-the-byte-limit-counts)). |
 | `limits.idle_secs`, `max_secs` | A session with no traffic for `idle_secs` (default 300), or older than `max_secs` (default 3600), is closed. |
 | `limits.dial_secs` | How long the edge waits for the TCP connection to the target (default 10). |
 | `limits.rate_kbps` | Optional cap on all relay traffic of the edge together, in kilobits per second, so a busy session cannot crowd the telemetry off a thin uplink. 0 = no cap. |
 
 The edge pulls the section with the rest of its configuration and applies it at once, without restarting
 its pipeline. Sessions the new section no longer allows are closed.
+
+#### What the byte limit counts
+
+`limits.max_bytes` is one budget per session for **both directions together**: the bytes the client sends to the
+target plus the bytes the target sends back. The edge enforces it exactly: it takes each chunk from the budget before
+it writes it, so however the two directions are scheduled the edge never moves more than the limit. The server keeps
+the same budget for its own side of the session (it takes the bytes of a write before the write is made and gives back
+what was not handed over; the bytes of an answer are taken as they arrive), so what it counts never passes the limit
+either. The two budgets can differ only by the bytes in flight between them (a write the server has made and the edge
+has not yet taken, an answer the edge has taken and the server has not yet read); a session that reaches the limit on
+either side ends with the reason `max_bytes`, whichever side notices first, and the client's connection is closed.
+
+**Which number the audit shows.** The `end` record of the audit trail carries the **server's own count** (`bytes_to_target`,
+`bytes_from_target`), written at once when the session ends; with the single budget above it never exceeds the limit. The
+client is never handed more than the server counted. The edge is a remote machine and the less trusted side, so its own count is
+never put in place of the server's: when a session has ended, the edge tells the server how many bytes it moved in each
+direction, and the server writes that as one more audit record, action `edge.relay.report`, after the `end` record
+(same `session`, the server's counts again as `bytes_to_target` and `bytes_from_target`, and `edge_reason`,
+`edge_bytes_to_target`, `edge_bytes_from_target` as the edge stated them). `disagrees: true` means the edge's numbers cannot
+be true given the server's: it claims to have delivered to the target more than the server handed over, or to have read from the
+target less than the server received. Bytes in flight make the edge's "to" smaller and its "from" larger than the server's, which is
+normal and is not flagged. The record is written only for a notice that arrives while the session is open or within
+30 seconds of its end, at most one per session (the first notice that carries counters is the one reported); an edge of an earlier release sends no counters and gets no such record.
+Servers and edges of different releases work together in both orders.
 
 ### What the edge checks (the check that counts)
 
@@ -726,7 +806,7 @@ Every attempt is audited (`edge.relay`), refusals included (`out_of_scope`, `upg
 `validation_failed`, the relay codes): a refusal is one record; a session is a `start` record when it opens and an
 `end` record when it closes, sharing one `session` id. A record names who asked (the account, or the
 integration client and its token id), the edge, the target (at most 255 characters), the declared intent, start
-and end, bytes in each direction and the outcome (`target_closed`, `server_closed`, `client_closed`,
+and end, bytes in each direction (the server's own count, see [What the byte limit counts](#what-the-byte-limit-counts); the edge's own statement of what it moved is a separate `edge.relay.report` record) and the outcome (`target_closed`, `server_closed`, `client_closed`,
 `idle_timeout`, `max_duration`, `max_bytes`, `policy_revoked`, `edge_shutdown`, `edge_dropped`, `error`, or
 `refused` with the code); a client that disconnects while the edge is still opening the relay is
 `client_closed`. The payload is never logged.
@@ -1187,6 +1267,7 @@ What keeps the two apart:
 | edge to another edge | The same two-minute wait protects the new edge (it is told how long to wait). |
 | the edge is deleted | What it polled goes back to the server, held off for the same two minutes, before the edge is deleted (an edge that is offline never hears that it is gone). |
 | away from an edge that is **offline** | Refused with `409 edge_offline`: an edge that cannot reach the server keeps polling on the configuration it has, so moving its devices would have both poll until it is back. Repeat the request with `"force": true` to accept that; the edge stops as soon as it reconnects and its late results are refused. |
+| a change whose edge state cannot be read | Refused with `503 owner_state_unavailable` (and `Retry-After`) when the server cannot read the edges, the edge groups and the site settings within 10 seconds: a move away from an edge is decided on a fresh read of the edge's state, never on an older one, so the request fails and changes nothing, also with `"force": true`. Repeat it. |
 
 Nothing about a handover compares the server's clock with the edge's: the edge is sent *durations* (how long to wait,
 how long until the next poll was due), and the times in its records are corrected by the offset the heartbeat reply gives

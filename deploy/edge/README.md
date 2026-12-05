@@ -100,6 +100,10 @@ The drop-in adds `CAP_NET_ADMIN`, `CAP_NET_RAW`, `AF_NETLINK` and `AF_PACKET` to
 still collects and delivers, and says on its status page (`Shared address`) which capability VRRP lacks. For a container,
 see [`deploy/compose/edge-vrrp.example.yaml`](../compose/edge-vrrp.example.yaml).
 
+Optional: `SESHAT_EDGE_USER_TIMEOUT` (default `10s`, 2s to 60s, `0` = off) is how long data the edge sent may stay unacknowledged before
+the kernel gives that connection up (Linux) and the upload is sent again at once; the control channel and downloads get three times
+it, the relay none ([docs/edge.md](../../docs/edge.md)). A bad value stops the edge from starting.
+
 ## Revoking, replacing, moving
 
 Revoke on the Edges page (the box keeps buffering locally, the server accepts nothing more). *Rotate credentials*
