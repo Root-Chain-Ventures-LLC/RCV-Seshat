@@ -156,7 +156,55 @@ each secret that shows *set*.
   parameter whose name contains `token`, `key`, `secret`, `pass`, `pwd`, `auth`, `sig`, `cred`,
   `bearer`, `session`, `cookie` or `jwt` (so `?token=`, `?api_key=`, `?X-Amz-Signature=` ...).
 
-They are sealed in place at rest, returned as `***` to every role (admin, operator and viewer) by every
+**The path and query of a destination URL are a secret as a whole.** A webhook or collector URL usually carries its
+token in the path (`https://hooks.example.com/services/<token>/<token>`), so for every destination type that sends over
+HTTP (`webhook`, `splunk_hec`, `elasticsearch`, `prometheus_remote_write`, `influx_line` over HTTP, `otlp_metrics`)
+everything after `scheme://host:port` is hidden on every read: every role, administrators included, gets the URL as
+`https://hooks.example.com/***`, so you can still see where it sends and that the rest is kept. This holds for lists,
+single reads, the answer to a save, the audit trail and the console. The rule is the same for every type: a URL whose
+path is a fixed API path (`/api/v1/write`, `/services/collector/event`) is shown as `/***` too.
+
+* **Keeping.** Send the form you read back (`https://hooks.example.com/***`) and the stored path and query stay. The
+  console form shows the same text and says the path is kept.
+* **Replacing.** Send the full URL. In the console, type the full URL over the shown one.
+* **Half-edited is refused.** A path or query that contains `***` but is not exactly the shown form (`/***abc`,
+  `/x/***`, `?k=***`) is a field error: send either the form as shown or the full URL. Nothing is stored from it.
+* **A kept path stays with its address.** If the scheme, user, host or port you send differs from the stored one, the
+  request is refused with a field error and you enter the full URL.
+* **Lists of URLs** (`urls`, Elasticsearch): a kept entry takes what it keeps (its path and query, its user-info password, or
+  both) from the one stored entry with the same scheme, user, host and port, so a server can be removed or the list reordered
+  with the kept forms and every server keeps its own password. Where several stored entries share one address, a kept form
+  is accepted at that address only when every entry of the request at that address is in a kept form and their number is the stored
+  number (a no-op, or a reorder of forms nobody can tell apart); any other mix, such as one kept and one typed, is refused and asks for
+  the full URLs of the entries at that address. A new server is a new address: enter the full URLs.
+* A URL is stored without the blanks around it and `url` / `urls` may be named once (under one spelling) in `settings`. A row
+  that an older release stored under two spellings (`url` and `URL`) can still be read, switched off and on and deleted with the
+  settings sent back as they were read, each spelling keeping its own path at its own address; to get out of it, save the URL once,
+  in full, under one spelling. A URL setting that is not a URL at all is shown as `***` alone; a `***` is refused for a URL
+  setting that has no such value stored, also where the setting is not used (an `influx_line` destination in UDP mode).
+* A path that literally contains `***` cannot be saved as typed; write it percent-encoded (`%2A%2A%2A`).
+* A URL with nothing after the address (`https://es.example.com:9200`) has nothing to keep and is shown whole.
+* **What errors hide.** Errors, the **Test** result, `last_error`, the status, problems and log lines show the URL as
+  `scheme://host:port/***`, and an upstream often answers with a snippet of the request it got (`Cannot POST /...`,
+  `no handler found for uri [...]`), so the text is also searched for the pieces of the destination's own URL and these are
+  replaced: the whole request target (path and query), the path, the query, each path segment, each query value and the user-info
+  password, each as stored, decoded and as a URL encoder would write it (upper- or lower-case hex, `+` or `%20`). **One floor
+  applies to all of them: a piece is used only when it is 8 characters or more.** Letter case does not matter (an upstream that
+  echoes the path in capitals is still hidden), and the rest of the text is left as it was. When an upstream's snippet was really
+  cut at its length limit inside an echo, the end of the text that is the beginning of one of these pieces (4 characters or more)
+  is hidden too; a text that was not cut is never shortened. What is **not** hidden: anything shorter than 8 characters is not
+  treated as a secret in an upstream's answer (`api`, `v1`, `event`, `metrics`, a path such as `/v1`, a query such as `a=1`, a short
+  password stay readable in a message such as `remote write: out of order sample`; they are still hidden wherever the text holds the
+  URL itself); a bucket or index name of 8 or more characters, such as `logs-event`, is hidden everywhere it appears, which is the
+  price of that; and a path that the upstream rewrites or re-encodes in a way of its own is not covered. No claim is made that everything an upstream echoes is hidden.
+
+In this release the database still holds the URL exactly as before: only what is shown changes. Sealing the path at
+rest is a later change. **During a rolling upgrade do not edit HTTP destinations until every node runs this release:** a
+node of the previous release does not know the shown form, so a destination read on an upgraded node and saved through a
+node that is not upgraded yet would be stored with `/***` as its path. Alert channels already treat the whole webhook URL
+as a secret, and streaming-telemetry targets are host and port only: nothing to change there.
+
+The other credentials are sealed in place at rest, returned as `***` to every role (admin, operator and viewer) by every
 endpoint, and kept when an update sends the `***` back (a header or parameter you leave out is
 removed; a `***` with nothing stored behind it is a validation error). Destinations written by an
 older version with these values in the clear keep working and are sealed at the next start (or the

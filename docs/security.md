@@ -155,7 +155,9 @@ only while a live token of the parent's name does (a best-effort rule: names are
 not recorded), and tokens from before creators were recorded have no creator and are not tied to an account.
 
 A token's **role** decides which routes it opens (`admin`, `operator`, `viewer`, `user`), and its **scope** (sites and
-tenants) decides which Device Tracker data it sees: an unscoped token sees none. Two roles exist for tokens only:
+tenants) decides which Device Tracker data it sees: an unscoped token sees none. **An `operator` token that is not scope `*` is a limited
+caller** (see Scoped operators under Role areas): without a scope, or with a scope of some sites or tenants, it holds no global area and
+no alert configuration, whatever areas the role holds; create it with scope `*` (every site and tenant) to hold them. Two roles exist for tokens only:
 `sync` (push-sync ingest) and `tracker:read` (lookup, export, the device list, ports, port history and poll-now,
 read-only; every other route is 403). Routes that merely require a signed-in caller (the account routes) refuse both.
 See [`device-tracker.md`](device-tracker.md#read-only-integration-tokens-trackerread).
@@ -340,10 +342,17 @@ your internal collectors is what the area is for.
 returns names (`secrets_set`, `*_set`) or `***`. A stored credential also stays with the address it was stored for: changing
 the address of a connector, destination or telemetry target drops what was stored for it, for everyone (the 0.13.0 rule; a weaker transport counts as another address, and the answer lists `secrets_dropped`).
 
-**Scoped operators.** An operator limited to some sites or tenants (a single-sign-on scope, or a scoped token) is refused every
+**Scoped operators.** An operator limited to some sites or tenants is refused every
 area that changes global objects (`inputs`, `routes`, `destinations`, `edges`, `connectors`, `packs`, `mibs`,
-`metric-settings`) with `403 out_of_scope`, and `GET /api/me` leaves those areas out of its list. What it could change before (alerting configuration is already refused to it, and
-the tracker and device areas keep their documented behaviour) is unchanged.
+`metric-settings`) with `403 out_of_scope`, and `GET /api/me` leaves those areas out of its list. Limited means anything but scope all:
+a single-sign-on scope, a token scoped to some sites or tenants, **and an operator token or single-sign-on operator with no scope at all**,
+which is limited like a scoped one (it also sees no Device Tracker data). The only caller that holds the global areas is an operator whose scope is all:
+a token created with scope `*` (a `*` in sites or tenants is stored as scope all, and the token list shows `all`), or a single-sign-on
+group mapped to `*`. For an account or token without a scope the refusal names that remedy. The token list warns about an operator token that is not scope `*`, and
+the token form says so. What it could change before (alerting configuration is already refused to it, and
+the tracker and device areas keep their documented behaviour) is unchanged. The `alerting` area stays in the list of a limited operator because the part of it that
+is not configuration stays its own: acknowledging, un-acknowledging and closing the alerts inside its scope (`POST /api/alerts/{id}/ack`, `/unack`, `/close`, `/api/alerts/bulk-ack`).
+Rules, silences, maintenance windows, policies, settings and notification channels are refused to it. A limited caller with no scope at all has no alert in scope: it sees and acknowledges none, although `alerting` is listed for it.
 
 **Refusals.** A route an operator does not hold answers `403 forbidden`, never an empty list. A node that cannot read the permissions answers
 an operator `503 permissions_unavailable` (not a 403 that would say the area is missing): at cold start with an unreadable store, when a value it
@@ -356,7 +365,7 @@ account, which the web console uses to hide what would only fail (it asks again 
 `428` without one, `409 settings_changed` when somebody changed the permissions meanwhile (the card reloads). A change that takes one of the
 five original areas away from operators answers a notice: an older node of a mixed cluster still grants it until every node runs this release.
 
-**Upgrades.** The default for operators is `operations`, also for existing operator accounts and tokens: nobody has to choose it, and it
+**Upgrades.** The default for operators is `operations`, also for existing operator accounts and tokens, **with one exception: an operator that is limited gains no global area** (an operator token without a scope or with a site or tenant scope, a single-sign-on operator without scope `*`; see Scoped operators). Operators signed in with a password, and tokens or single-sign-on accounts whose scope is all, gain them. Nobody has to choose it, and it
 applies from the first start of the first upgraded node, not from the last. To keep the previous behaviour, either set
 `SESHAT_ROLE_AREAS_DEFAULT=as-before` before the first upgraded node starts, or store the choice before it (`auth.role_areas` =
 `{"v":1,"operator":{"preset":"as-before"}}`; a node of 0.13.1 ignores the row), or choose **As before** after: until then the window is from the first

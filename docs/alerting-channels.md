@@ -275,7 +275,10 @@ message, from the same notification the engine sends for that alert, so it shows
   options, the other secrets) is unchanged; if anything else changed the API answers with a field error and
   the secret has to be entered again, so a channel cannot be re-aimed at another server with a secret it
   was not given. Name, rate and enabled may change freely. The error text of a failed delivery and of a test send has every secret
-  value (and the token at the end of a webhook URL) removed.
+  value removed, and for a URL its parts: the whole request target (path and query), the path, the query, each path segment, each
+  query value and the password. One floor applies to these parts: a part of 8 characters or more is hidden wherever the answer echoes
+  it, whatever the letter case; anything shorter than 8 characters (`hook`, `v1`) is not treated as a secret in an upstream's answer.
+  When the upstream's answer was really cut at its length limit, a cut-off end that starts one of these parts (4 characters or more) is hidden too. A path that the upstream rewrites or re-encodes in a way of its own is not covered.
 * **netguard** applies to every connection. HTTP channels use the guarded client (no proxy, connect-time
   address check, redirects only within the same host). SMTP and IRC are raw TCP, so they dial through a
   guarded dialer: loopback, link-local, multicast and cloud-metadata addresses are refused at connect time

@@ -306,9 +306,9 @@ run against one PostgreSQL:
 An upgraded node judges the MACs it stores by the port classes (uplinks are not located, port-channels are weak, docs/device-tracker.md, "Uplinks
 and port-channels on the server"); a node of an older release still locates every MAC a switch reports, trunk port-channels included, and moves it
 between switches. The two write the same tables, so a mixed cluster works, but the older node keeps writing the rows the new rule avoids. The
-one-off close of the open rows on uplink ports therefore waits until every live node lists the `tracker_uplink_rule` feature in its heartbeat
+one-off close of the open rows on uplink ports therefore waits until every live node lists the `tracker_port_roles` feature (the release that reads a neighbour's role through the tracker's role lists; it implies `tracker_uplink_rule`) in its heartbeat
 (a node whose heartbeat is older than five minutes does not count); until then it does nothing and tries again at the next pass. A SQLite node, or a
-cluster of one, is ready at once. Closing a port's rows because an operator set it to uplink does not wait: it is the operator's explicit decision.
+cluster of one, is ready at once; each node of a cluster of SQLite peers runs the close for its own rows (the job's state is node-local and not replicated), and on a shared database one node runs it for all. Closing a port's rows because an operator set it to uplink does not wait: it is the operator's explicit decision.
 
 ### Rolling upgrade from 0.12.1: how a poll is stored
 
@@ -381,6 +381,7 @@ migration: the choice is one setting (`auth.role_areas`) and one marker setting,
   area the new default opens answers `403` on an old node and works on a new one, so a load balancer in front can show it intermittently), and **looser**
   where an administrator took one of those five areas away from operators: the old node still grants it. The Role permissions card, and the
   answer of `PUT /api/permissions/roles`, say so when a grant drops one of the five; the narrowing applies on every node once all run this release.
+- **Who gains the new areas.** Only an operator that is not limited to some sites or tenants: an operator token without a scope, or with a site or tenant scope, and a single-sign-on operator without scope `*`, are refused the global areas (`403 out_of_scope`) on a new node as before, whatever the default. A token created with scope `*` gains them ([Scoped operators](security.md#role-areas)).
 - **From a new node's first start** operators hold the default of the deployment (`operations`, or what `SESHAT_ROLE_AREAS_DEFAULT` says) until an
   administrator chooses. To start the new nodes with the old behaviour, either set `SESHAT_ROLE_AREAS_DEFAULT=as-before` (Helm: `roleAreasDefault`;
   package: `seshat.env`) before the first new node starts, or seed the setting in the database before it (`auth.role_areas` =

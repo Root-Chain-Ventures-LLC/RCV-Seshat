@@ -120,9 +120,9 @@ port name, from memory:
 A port-channel is an uplink on structural evidence (class source `neighbor`) when **any up member has a
 neighbour that makes a port an uplink**, by the rules a neighbour has on a port of its own, and the server
 decides. There are three ways a trunk port-channel becomes an uplink automatically: (a) the neighbour is
-in the inventory with a switch or router role (members need not agree on one neighbour: a multi-chassis
+in the inventory with a switch or router role (read through `infra_roles_include` and `infra_roles_exclude`, so a mapped abbreviation counts) (members need not agree on one neighbour: a multi-chassis
 LAG faces two); (b) the site's selector sets `unknown_bridge_neighbour: uplink`, which takes a neighbour
-that is not in the inventory but advertises bridge or router for an uplink; (c) an inventory interface role
+that advertises bridge or router for an uplink when it is not in the inventory or its role says nothing about a port; (c) an inventory interface role
 or tag (`uplink`, `trunk`, ...). Otherwise it stays weak and shows as a suggestion. A neighbour left on a
 member that is down is not counted, and a host bond (members with no neighbour, or only an unknown bridge
 under the default selector) stays weak and located. Members are known from the inventory (the interface's
@@ -311,11 +311,19 @@ infrastructure port, weak port-channels and ports that are only suggested are ne
 does, and is reported as a close change; the port's class is checked again when the row is closed. It works in transactions of
 500 rows, logs counts per device, class, source and port type (no MACs), and a device without a port table is left for a later pass;
 after 24 hours from the first attempt the job finishes anyway and the device's rows expire as before. **It runs only when every live
-node of the cluster runs the release that no longer locates MACs on uplink ports** (the nodes list `tracker_uplink_rule` in their
+node of the cluster runs the release that no longer locates MACs on uplink ports** (the nodes list `tracker_port_roles` in their
 heartbeat; docs/ha.md): an older node would write the rows again; until then the tracker status shows `uplink_cleanup` with the state
 "waiting for nodes" and the nodes that do not run it yet. Its state is in the tracker status (`uplink_cleanup`, the same on every replica: it
-is read from the `tracker.uplink_cleanup` setting, and the waiting state from `tracker.uplink_cleanup_waiting`, which the leader clears when the gate opens). Two nodes starting together close each row once. Setting a port to uplink or infrastructure later
+is read from the node-local `local.tracker.uplink_cleanup` setting, and the waiting state from `local.tracker.uplink_cleanup_waiting`, which the leader clears when the gate opens). Two nodes starting together close each row once. Setting a port to uplink or infrastructure later
 (an override, or confirming a suggestion) closes that port's open rows the same way.
+
+The rule is versioned, and the version rose when a neighbour's role began to be read through `infra_roles_include` and `infra_roles_exclude`: **after
+an upgrade from a release that did not, the one-off runs once more** and closes the open rows on every port that is an uplink only now (a mapped role,
+a known neighbour with an unrecognised role that bridges under `unknown_bridge_neighbour: uplink`). Ports whose class a person set by hand
+are judged by that class (an access port set by hand keeps its rows), and a second pass closes nothing. Every location it closes produces its usual `closed` event (and integration delivery), once, so a deployment with many addresses on newly recognised uplinks sees a burst of them after the upgrade. In a cluster of SQLite peers each node runs the job for its own rows (the state is not replicated); on a shared database one node runs it for all. **Changing the role lists or a site selector
+later does not run it again**: rows already open on a port that thereby becomes an uplink are no longer confirmed and expire after
+`expire_after_hours` (default 168); to close them at once set the port's class by hand. In the other direction, when an excluded role (or a removed
+mapping) turns an uplink into an access port, the addresses of the switch behind it are located on that port from the next poll that sees them there.
 
 ## Poll intervals
 
@@ -460,7 +468,21 @@ table). A poll that takes longer than its interval is reported `partial` with "o
 **Counter width.** The 64-bit interface counters are read first. Only when the device answers the high-capacity table with
 nothing (no such object, end of view, empty) and no error are the 32-bit counters used, and the device stays on them (a series
 never changes width because of a lost packet) until the 64-bit table answers again; it is asked again every 20th poll. A walk
-that fails makes the poll `partial` with the error, never `ok`, and the 32-bit collector is not run. A vendor collector that
+that fails makes the poll `partial` with the error, never `ok`, and the 32-bit collector is not run. In the metrics poll a collector has at most one request that gets no answer: the first one that
+times out ends the collector for that poll, and nothing is asked again. The series of the tables that answered before it are
+stored; the table that timed out and the tables not asked are named in the collector's report and in the poll's error, and the poll is
+`partial` without counting as a failure (a table that fails without costing time, with an error status or no row whose index the pack
+can read, does not end the collector). A series that needs a table that failed or was not read (a label looked up in it) is left out
+whole. A table that timed out is asked, from the next poll on, after the collector's other tables and at 5 repetitions: a slow table is
+therefore delivered from the poll after the one in which it first timed out, never in the same poll. A table that answers there is
+asked once more, in the next poll, at the full count (if that times out too, the table is missing from that one poll and is read at 5
+from then on, with a new try at the full count after 20 polls); one that does not answer is asked last, and the dead tables of a
+collector take turns (each is asked once every n-th poll, n being their number), until it answers. A device that has answered nothing
+in a poll (error answers included) and whose request times out is unreachable and nothing is remembered from that poll. The states
+live in memory, so the first poll after a restart, or after an edge hands its lease over, behaves as a first poll; in the polls in which
+a table is not read (the poll in which an earlier table of its collector timed out, the confirmation poll of a slow table, its probe
+every 21st poll) its series are missing, so an alert rule on missing data with a window shorter than two poll intervals can fire. The
+stored error says "suspect" or "dead". See the pack authoring guide (Slow and silent tables). A vendor collector that
 replaces a standard one (the Cisco processor view for `hr-cpu`) does so only when it returned series in that poll, so a model
 without the vendor MIB keeps the standard collector. Interfaces are labelled by ifName, else ifDescr, else the ifIndex; two
 interfaces with the same label are reported (`seshat_tracker_metric_label_collisions_total`, and the poll is `partial`). The standard pack reads IF-MIB (64-bit counters, with a 32-bit fallback for devices without
@@ -885,6 +907,8 @@ them, every change is in the audit log as `tracker.settings.update` with the lis
   also blocks exact equality**: an excluded role has no class and matches no binding's `role` value at all, not even a
   binding that names exactly that role. It does **not** affect bindings that name no role (a binding with only
   `vendor`, `os` or `model` still applies to the device).
+
+The same lists decide what the role of a neighbour makes of the port facing it (an uplink, an infrastructure port or an endpoint; see "Neighbour roles" in the alerting guide): map a site's own abbreviation here once and it works for bindings and for port classes. A role in the exclude list is never an uplink neighbour, and since an exclude entry matches the whole role or any one word of it, a short entry also takes the real trunks whose neighbour role holds that word out of the uplinks: read the port's reason to see what decided.
 
 A pattern matches the whole role or any one word of it; `*` stands for any run of characters (`wlc*`, `*gateway*`).
 Blank lines and repeats are dropped; a pattern may be at most 64 characters (counted as characters, not bytes), a list

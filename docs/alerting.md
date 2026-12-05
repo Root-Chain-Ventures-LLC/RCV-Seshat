@@ -415,10 +415,38 @@ A rule that speaks of "access ports" needs to know which ports those are. Seshat
 
 | Class | What it is | How it is recognised (first match wins) |
 |---|---|---|
-| `uplink` | leads to another switch, router, firewall or controller | an operator's override; the inventory's interface role says uplink; an LLDP/CDP neighbour that is a switch, router, firewall or controller in the inventory (by the neighbour's role, whole words of it: a `voip-gateway` is not a gateway); the port is a LAG or a member of one |
+| `uplink` | leads to another switch, router, firewall or controller | an operator's override; the inventory's interface role says uplink; an LLDP/CDP neighbour that is a switch, router, firewall or controller in the inventory (by the neighbour's role, read as [below](#neighbour-roles)); the port is a LAG or a member of one |
 | `infrastructure` | not a customer port | the inventory's role says infrastructure or management; a neighbour that is an access point, a server or another known infrastructure device; a virtual interface (loopback, VLAN, tunnel, management); a port the access-port selector leaves out |
-| `access` | a customer-facing port | none of the above, and selected by the access-port selector (everything, when none is set). A neighbour that advertises bridge or router capabilities but is not in the inventory is a customer's switch or modem, so it does not make an uplink (`unknown_bridge_neighbour: uplink` in the selector says otherwise); the port's reason says so |
+| `access` | a customer-facing port | none of the above, and selected by the access-port selector (everything, when none is set). A neighbour that advertises bridge or router capabilities but is not in the inventory, or is in it with a role that says nothing about a port, is a customer's switch or modem, so it does not make an uplink (`unknown_bridge_neighbour: uplink` in the selector says otherwise); the port's reason says so |
 | `unknown` | not enough is known | the device's interface table was never read |
+
+### Neighbour roles
+
+A neighbour that the inventory knows (by address, chassis ID or name) is read by its role, with the same rules that choose a device's pack binding: the
+default role words and the tracker settings `infra_roles_include` and `infra_roles_exclude` (see "Infrastructure roles" in the Device Tracker guide), so one
+mapping decides both. The role is split into whole words, the same way for bindings and ports: at any white space (a tab or a non-breaking space too) and at `- _ / , ( ) . :`. `access-switch` and `Site:Switch` hold `switch`, `Switchboard` holds nothing. In
+this order:
+
+1. **The exclude list.** A role named there says nothing about the port and is an endpoint, whatever words it holds and whatever the neighbour advertises.
+2. **The include list.** An entry that maps a role (or a word of it) to a class decides: `switch`, `router`, `firewall`, `wireless-controller`, `core` and
+   `distribution` make the port an uplink; `access-point` and `ap` make it an infrastructure port. Every class the settings accept has a declared effect: `olt` and `cmts` (aggregation devices: a port facing one carries many addresses) make an uplink, `wireless-ap` an infrastructure port, `voip-phone` an endpoint, and a class that is also a default word below (`server`, `leaf`, `printer`, ...) has that word's effect. A pack role that is added later and not declared says nothing about a port (the next rule decides). This is how a local abbreviation is mapped: add the entry
+   `{"pattern": "EXA", "as": "switch"}` and a neighbour whose role is `EXA` makes its port an uplink. A class with no declared effect counts as no entry.
+3. **The default words.** Uplink: `switch`, `router`, `firewall`, `gateway` (only as the whole role: a `voip-gateway` is not a gateway), `core`,
+   `distribution`, `aggregation`, `spine`, `leaf`, `controller`, `border`, `tor`. Infrastructure: `access point`, `ap`, `wireless`, `wlan`, `server`,
+   `hypervisor`, `storage`, `nas`, `san`, `pdu`, `ups`, `camera`, `appliance`; one of these beats an uplink word unless the role also holds `switch`,
+   `router`, `firewall` or `controller`. Endpoint: `printer`, `phone`, `voip`, `telephone`, `handset`, `scanner`, `copier`, `mfp`, `workstation`, `desktop`,
+   `laptop`, `endpoint`. A role that is an endpoint stays one however many bridge or router capabilities the device advertises.
+4. **A role that says nothing.** A known neighbour whose role matches none of the above is decided by what it advertises over LLDP or CDP, as an unknown
+   neighbour is: bridge or router capability is read through the selector's `unknown_bridge_neighbour` (`access`, the default, or `uplink`); no
+   capability makes it an endpoint. A known neighbour that advertises `wlan-access-point` (with or without bridge) is an infrastructure port, not left to the
+   selector. So importing a device with an unrecognised role no longer makes its trunks less likely to be uplinks than leaving it out, except where an
+   endpoint word, the exclude list or a wireless capability says otherwise. The one selector field covers both cases.
+
+The port's reason names the role and what decided: `neighbor Example Core 1 is a EXA (mapped to switch by the include list)`, `... (role word "switch")`,
+`... is excluded by the exclude list, so its role says nothing and it is an endpoint`, or `neighbour Example Unit 7 has role EXA, which says nothing about a
+port and advertises bridge or router (the selector takes it for an uplink)`. The lists take effect at once, without a restart. A class an operator set by hand
+on a port always wins and is never changed by a mapping. Only the server decides: an edge sends what it saw on the port (neighbours and their
+capabilities) and never a role.
 
 A phone, a camera or a printer on a port is an endpoint, not infrastructure: IP phones bridge, and are read as the tracker reads them. If
 a port has several neighbours the strongest wins (an uplink beats infrastructure).
