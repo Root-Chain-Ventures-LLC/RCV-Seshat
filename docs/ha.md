@@ -542,6 +542,15 @@ edge retries; the forwarding node does not take the request itself while the own
 The forwarder's three-second bound covers the transfer of the body to the owner and the owner's first reaction, not the
 owner's wait for the edge's lock.
 
+**What the edge view shows on each node.** The heartbeat of an edge reaches one node and its stream another, so the figures
+of `GET /api/edges` (queue depth, lag, dropped, link state) come from the newest observation of any node, stored with the
+edge's other statistics, and say in `figures` which node observed them and how old they are; a node never answers zero for
+a heartbeat it did not receive. They agree on every node within one heartbeat interval plus about 2 s
+([Which figures every node shows](edge.md#which-figures-every-node-shows-and-how-old-they-are)). In a rolling upgrade a node
+of the previous release stores only the queue depth and link state: the answer is then marked `partial`. A node of the
+previous release answers from its own memory as before (zero for a heartbeat it did not receive); upgrade all nodes to get the
+same figures everywhere.
+
 **Sequence and duplicates.** The edge's sequence mark is kept per node in memory and per edge in the shared database,
 which a node advances before it answers. Before this release a node compared a batch with the mark it had loaded the
 first time it saw the edge, so with requests alternating between nodes a batch resent after a lost answer was judged

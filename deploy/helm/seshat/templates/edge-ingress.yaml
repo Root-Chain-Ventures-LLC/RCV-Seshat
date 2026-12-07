@@ -21,6 +21,12 @@
 {{- if eq (include "seshat.edgeHash" .) "add" }}
 {{- $_ := set $ann "nginx.ingress.kubernetes.io/upstream-hash-by" (printf "$http_%s" (lower (replace "-" "_" $e.hashHeader))) }}
 {{- end }}
+{{- /* A relay session sends what it reads from its target as the body of ONE request, so a body limit on this path is the most a
+  session can bring back (the controller's default is 1 MB, and the UI's limit is sized for uploads). No limit here unless
+  edgeIngress.annotations sets one; the server bounds the edge's other requests itself. */}}
+{{- if and (ne (include "seshat.edgeHash" .) "none") (not (hasKey (default (dict) $e.annotations) "nginx.ingress.kubernetes.io/proxy-body-size")) }}
+{{- $_ := set $ann "nginx.ingress.kubernetes.io/proxy-body-size" "0" }}
+{{- end }}
 {{- $hosts := list }}
 {{- if $e.hosts }}
 {{- $hosts = $e.hosts }}

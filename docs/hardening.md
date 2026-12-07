@@ -116,6 +116,11 @@ server {
 server { listen 80; server_name seshat.example.com; return 301 https://$host$request_uri; }
 ```
 
+If edges reach the server through this proxy (the edge API under `/api/edge/` on the same name) give that path a
+`location` of its own with `client_max_body_size 0;`, `proxy_request_buffering off;` and `proxy_buffering off;`: a relay
+session sends what it reads from its target as the body of one request, so the 64m above would be the most a session
+can bring back (the edge guide, "Relay", has the details).
+
 The Device Tracker portal (8081) is put behind a proxy in the same way. Do **not** terminate TLS in front of
 the edge listener (8443): edges authenticate with a client certificate, which a terminating proxy would
 hide. Expose 8443 directly (or pass it through at layer 4) and restrict it by source address.

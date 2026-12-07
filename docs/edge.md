@@ -692,6 +692,39 @@ and an edge that has not reported yet shows no warning.
 `degraded` (online but its link is down or the queue is more than a minute old), `offline` (no heartbeat for
 90 s). A configuration saved on the server shows `config pending` until the edge reports it.
 
+### Which figures every node shows, and how old they are
+
+An edge's heartbeat reaches one server node and its stream another (a load balancer sends each request wherever it
+likes), so no single node sees everything. The node that receives a heartbeat stores its figures with the edge's other
+statistics in the database, and every node answers the **newest** observation of any node: the same `queue_depth`,
+`lag_seconds`, `dropped`, `link_state`, `version`, `admission`, `config_applied` and `config_apply_error` (and so the
+same `state`) from every node, within one heartbeat interval (30 s; 10 s for a member of an edge group) plus about 2 s
+of read cache on the node that answers. A node that did not receive the heartbeat no longer answers zero for it, and a
+node that holds an older heartbeat of its own no longer answers that.
+
+The answer says how old the figures are in the `figures` object:
+
+| Field | Meaning |
+|---|---|
+| `known` | `false` when no node holds a heartbeat of the edge (a new edge, or its statistics were cleared): the figures are then zero because nobody knows, not because the queue is empty. An edge that falls silent keeps its last figures, with a growing `age_secs` and the state `offline` |
+| `observed_at` | when the node that received the heartbeat got it (that node's clock) |
+| `observed_by` | that node's id |
+| `observed_by_this_node` | `false` when another node observed them: the answer is then as old as that node's last write plus the read cache |
+| `age_secs` | seconds from `observed_at` to this answer, on the answering node's clock (nodes with clocks that differ show that difference here) |
+
+Which heartbeat is the newest is decided by the clocks of the nodes that received them, so the server nodes must keep their clocks in step (NTP): with clocks that differ by some time, a heartbeat received by the node that is ahead can win over a later one received by another node for up to that difference.
+| `partial` | `true` while the observing node is of the previous release (a rolling upgrade): it stored the queue depth and the link state only, so `lag_seconds`, `dropped`, `version`, `admission` and `config_applied` read as zero or absent and are not known in that answer |
+
+A monitor should alert on `queue_depth` and `lag_seconds` only while `figures.known` is true, and may treat a large
+`age_secs` (an edge that stopped sending heartbeats keeps its last figures, with the age growing) as stale. Edges and
+clients that do not know the object keep reading the earlier fields unchanged.
+
+**Per node, by design.** These fields describe the node that answers and are not shared: `control_node` (`this` is the
+node that holds the control channel), `relay_active`, `remote_addr`, `auth_problem`, `events_received` and `duplicates`
+(counted since that node started). `last_seq` is the larger of the database's and this node's. The streaming-telemetry
+report, the polling health and `snmp_seal_key` are as the last heartbeat this node received (telemetry is also stored for
+the other nodes, see above).
+
 ## Relay
 
 An edge can carry an authorised client's TCP session to a host on the edge's own network, without the
@@ -887,6 +920,14 @@ reported on the control channel instead. When the edge ends a session it first t
   (HTTP/2 end to end, or HTTP/1.1 with request buffering off). If it buffers the control channel's streamed
   response, the edge notices (no hello within ten seconds) and falls back to long-polling the control
   channel (never faster than once a second); a relay session still needs the streaming data path.
+- **The proxy must not limit the request body on the edge's path** (`/api/edge/`). A relay session sends everything it
+  reads from its target to the server as the body of ONE request, so a body limit is the most a session can bring back
+  in total: with nginx's default of 1 MB, answers of a few hundred kilobytes work and a larger one is cut when the session
+  has carried about a megabyte, and the client sees a connection that ends early. nginx: `client_max_body_size 0;` in the
+  `location` of that path; ingress-nginx: the annotation `nginx.ingress.kubernetes.io/proxy-body-size: "0"` on the Ingress
+  that serves `/api/edge/` (the Helm chart sets it on its edge Ingress; a value in `ui.edgeIngress.annotations` wins). A
+  proxy in front of that one needs the same. The server bounds the edge's other requests itself, and
+  `limits.max_bytes` is the limit of a relay session.
 - Control replies, end notices and the control channel use a connection of their own, separate from the relay
   legs, and the servers advertise large HTTP/2 flow-control windows: a client that stops reading its session
   fills its own stream window and nothing else, so other sessions, the answers the server is waiting for and the
