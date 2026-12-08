@@ -58,8 +58,11 @@ fails alone is set aside (a series row: *quarantined*, `quarantined_series`; a c
 while the other rows of the batch are written. Everything else (a read-only replica after a failover, a full disk, an I/O error, a lost
 connection, a timeout) hits every row alike: nothing is quarantined, the rows are kept, and the flush loop backs off (5 s, doubling to 5 min,
 back to normal after a good flush). If every row of a batch fails when tried alone, that is an outage too. A quarantined series drops its
-samples for an hour and is then tried again; it stays listed and its stored history stays queryable. Series rows are written in key order
-so two nodes cannot deadlock on each other.
+samples for an hour and is then tried again; it stays listed and its stored history stays queryable. Series rows are written in key order,
+and on PostgreSQL the last-sample times are written under row locks taken in id order, so nodes that write the same rows at once queue
+behind each other instead of waiting in a circle; this holds once every node runs this release, and a change of many existing series at
+once can still meet the hourly coarse write in the wrong order. If PostgreSQL ends a transaction as a deadlock victim it is run again (up to
+six times in all); a batch that is still not written is written by a later flush (after the back-off above), and nothing is lost.
 
 **Optional at start.** If the store cannot read its state when the gateway starts, the gateway starts anyway: the store logs it, takes samples
 within the bounds above, writes nothing, and retries the load every 30 s. `status` and every answer's `meta` carry `degraded: true` (and `loaded:

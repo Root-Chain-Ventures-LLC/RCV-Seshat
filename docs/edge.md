@@ -840,9 +840,24 @@ Every attempt is audited (`edge.relay`), refusals included (`out_of_scope`, `upg
 `end` record when it closes, sharing one `session` id. A record names who asked (the account, or the
 integration client and its token id), the edge, the target (at most 255 characters), the declared intent, start
 and end, bytes in each direction (the server's own count, see [What the byte limit counts](#what-the-byte-limit-counts); the edge's own statement of what it moved is a separate `edge.relay.report` record) and the outcome (`target_closed`, `server_closed`, `client_closed`,
-`idle_timeout`, `max_duration`, `max_bytes`, `policy_revoked`, `edge_shutdown`, `edge_dropped`, `error`, or
+`idle_timeout`, `max_duration`, `max_bytes`, `policy_revoked`, `edge_shutdown`, `edge_dropped`, `upload_cut`, `error`, or
 `refused` with the code); a client that disconnects while the edge is still opening the relay is
-`client_closed`. A refusal that more than one place can give has `refusal_source` as well, and one the edge gave
+`client_closed`. `upload_cut` means the path between the edge and the server ended the upload: the request that carries the bytes from
+the target to the server ended with an error while the edge was still connected, and a proxy's request body limit is the
+usual cause (see the proxy paragraph below). The bytes in the record are where it stopped, as the server counted them;
+the `edge.relay.report` record (`edge_reason`) says `upload_cut` when the edge noticed it too, and `server_closed` when the
+server's close reached it first (either way the upload was cut; the edge only says which of the two it saw). `edge_dropped`
+stays for a session whose edge is gone (the connection that carries the bytes to the target is gone as well, or a write to
+the edge failed), and for an upload that something on the path ended CLEANLY, without an error: a proxy that ends the body at
+its limit instead of cutting the connection cannot be told from an edge that went away. An edge whose upload was cut is
+still there and says so (it ends the session and sends its end notice); an edge that vanished says nothing. So after the
+upload has ended with an error the server waits a quarter of a second for that notice: when it comes the outcome is
+`upload_cut` (also when a proxy restart cut both of the edge's connections at once), when it does not and the edge's other
+connection is gone too the outcome is `edge_dropped`. A notice that takes longer than that on a slow path leaves a cut
+upload reading as `edge_dropped`; the report record tells the two apart afterwards (an edge that was still there reports
+`upload_cut` or `server_closed`, one that vanished reports nothing). The client of the relay API cannot be told: the connection it holds
+simply ends, so a client application must treat an answer that ends early as a failure and look at this record for the
+cause; the relay protocol has no other way to say it. A refusal that more than one place can give has `refusal_source` as well, and one the edge gave
 has `edge_message`, the edge's own words ([Which limit refused](#which-limit-refused)). The payload is never logged.
 
 **To an edge group.** `POST /api/edge-groups/{id}/relay` takes the same body, headers, errors and audit records and opens the
@@ -980,7 +995,7 @@ reported on the control channel instead. When the edge ends a session it first t
 - **The proxy must not limit the request body on the edge's path** (`/api/edge/`). A relay session sends everything it
   reads from its target to the server as the body of ONE request, so a body limit is the most a session can bring back
   in total: with nginx's default of 1 MB, answers of a few hundred kilobytes work and a larger one is cut when the session
-  has carried about a megabyte, and the client sees a connection that ends early. nginx: `client_max_body_size 0;` in the
+  has carried about a megabyte, and the client sees a connection that ends early; the session's end record then says `upload_cut` with the number of bytes that got through. nginx: `client_max_body_size 0;` in the
   `location` of that path; ingress-nginx: the annotation `nginx.ingress.kubernetes.io/proxy-body-size: "0"` on the Ingress
   that serves `/api/edge/` (the Helm chart sets it on its edge Ingress; a value in `ui.edgeIngress.annotations` wins). A
   proxy in front of that one needs the same. The server bounds the edge's other requests itself, and
