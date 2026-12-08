@@ -829,7 +829,7 @@ ordinary JSON error `{"error":{"code","message"}}` before the upgrade:
 | `target_not_allowed` | 403 | The target (or an address it resolves to) is not in the allow-list. |
 | `write_not_allowed` | 403 | The session declared write intent and the edge's mode is `read`. |
 | `dial_failed` | 502 | The edge could not connect; `error.fields.class` is `refused`, `timeout` or `unreachable`. |
-| `limit_exceeded` | 429 | The edge is already relaying its maximum number of sessions. |
+| `limit_exceeded` | 429 | A limit of sessions was reached. Three places can say it, and `error.fields.refusal_source` tells them apart ([Which limit refused](#which-limit-refused)). |
 | `relay_timeout` | 504 | The edge did not answer in time. |
 | `capability_missing`, `out_of_scope`, `limit_exceeded` (429, `Retry-After`) | 403, 403, 429 | An integration client without the capability, for an edge outside its scope, or over its rate limit. |
 | `upgrade_required` | 426 | The request was not an HTTP/1.1 Upgrade. |
@@ -842,7 +842,8 @@ integration client and its token id), the edge, the target (at most 255 characte
 and end, bytes in each direction (the server's own count, see [What the byte limit counts](#what-the-byte-limit-counts); the edge's own statement of what it moved is a separate `edge.relay.report` record) and the outcome (`target_closed`, `server_closed`, `client_closed`,
 `idle_timeout`, `max_duration`, `max_bytes`, `policy_revoked`, `edge_shutdown`, `edge_dropped`, `error`, or
 `refused` with the code); a client that disconnects while the edge is still opening the relay is
-`client_closed`. The payload is never logged.
+`client_closed`. A refusal that more than one place can give has `refusal_source` as well, and one the edge gave
+has `edge_message`, the edge's own words ([Which limit refused](#which-limit-refused)). The payload is never logged.
 
 **To an edge group.** `POST /api/edge-groups/{id}/relay` takes the same body, headers, errors and audit records and opens the
 session through one member of the group that has a control connection to a server node ([Edge groups](#relay-and-snmp-reads-through-a-group)).
@@ -855,6 +856,62 @@ member the session ran through as `edge` and `members_tried`.
 An integration client may hold at most 2 relay sessions open at once unless its limits set another number
 (`"limits": {"edge.relay.tcp": {"concurrent": 4}}`); beyond it, `429 limit_exceeded`.
 
+
+### Which limit refused
+
+`limit_exceeded` can come from three places, and the code and the status (429) are the same for all of them. The answer
+names the place in `error.fields.refusal_source`, and the audit record of the refusal (`edge.relay`, phase `refused`)
+carries the same `refusal_source`:
+
+| `refusal_source` | Who refused | What it means | What to do |
+|---|---|---|---|
+| `client_concurrent` | the server | The integration client already holds its maximum number of relay sessions open (2 unless its limits say otherwise). | Close sessions in the client, or raise `limits."edge.relay.tcp".concurrent`. |
+| `edge_sessions_server` | the server | The server's own count of the sessions open through this edge (on the node that took the request) has reached the edge's `limits.max_streams`. | Wait for a session to end, or raise `max_streams`. The Edges page shows the count as "open on the server". |
+| `edge` | the edge | The edge answered with its own limit (its message is the answer's message, and `edge_message` in the audit record: printable characters, at most 200). The server's count was below the limit; the edge's was not. | Compare "Relay sessions the edge counts" on the Edges page with the server's count (below). |
+
+`server_policy` is the fourth value: the server's copy of the mode and allow-list refused (`relay_disabled`,
+`target_not_allowed`, `write_not_allowed`) before the edge was asked, so that the same code from the edge (`edge`) can be told
+from it. A refusal with one possible origin (`validation_failed`, `edge_offline`, `out_of_scope`) has no `refusal_source`; nor
+has the `429` that a client's request **rate** gets, which carries `Retry-After`. The server counts the answered refusals in
+`seshat_edge_relay_server_refusals_total{source,code}` (`source` is one of the four values, or `other` for a code with one origin).
+
+**The edge's count is not the server's.** The Edges page and `GET /api/edges` show two numbers: `relay_active`, the sessions the
+server holds open through the node that answered (kept in memory by each node), and `edge_relay` (`active`, `max_streams`,
+`refused_total`, `reported_at`), the sessions the edge itself counts as open and its limit, as of its newest heartbeat. The
+second is the same whichever node answers: it travels in the heartbeat and is stored with the edge's other statistics, so it
+is at most one heartbeat interval old (30 seconds; 10 seconds for the members of an edge group) plus the 2 seconds a node
+keeps what it read; `reported_at` says which. An edge of an earlier release does not send it: the page says **not reported**
+(the field is absent), never 0. "The edge says 4 of 4 and the server says 0" is what an edge that holds sessions the server no
+longer knows of looks like; it refuses every request with `refusal_source: edge` while the server's count looks idle.
+
+**The warning.** The server compares the two counts. The edge is **ahead** when its heartbeat reports more open relay sessions
+than all server nodes together count for it: each node writes its own count into its row of the shared statistics (when the
+count changes, and every 30 seconds or so while it holds sessions), and the node that receives the heartbeat adds the rows. The
+`relay_warnings` of the edge (Edges page: the Relay section) say "The edge counts N open relay sessions (its limit is M) and
+the server counts K: for T minutes the edge has held sessions the server does not know of" once the edge has been ahead for
+**more than 5 minutes** without a break and its newest heartbeat is not older than 90 seconds. The two counts differ for
+seconds while a session is opened or closed, so the 5 minutes ignore that; an edge that is full with sessions the server knows
+of is not ahead and gets no warning. Relay requests, and what the edge answered to them, are not looked at. The warning goes as
+soon as the counts are equal, or the edge is offline (its report is then too old to say anything), and being ahead again starts
+a new 5 minutes. From the moment the edge starts holding sessions the server does not know of, the warning shows after at most
+the heartbeat interval (30 seconds; 10 for the members of an edge group) plus 5 minutes, and on another node 2 seconds later
+(the cache of what it reads). The time since the edge has been ahead travels in the heartbeat figures every node reads, so the
+nodes show the same warning. No warning is possible when the edge reports nothing (an earlier release): compare `edge_relay`
+(absent then) and `relay_active` yourself, and watch `seshat_edge_relay_server_refusals_total{source="edge",code="limit_exceeded"}`
+rising and the `refusal_source` of the audit records. During a rolling upgrade a node of the previous release does not write its
+count: while such a node is live (it wrote its row in the last 90 seconds) the server cannot say how many sessions it holds
+and gives no warning. A node of the previous release that carries relay sessions of an edge without receiving that edge's
+heartbeats or stream writes no row at all and cannot be told apart from a node that is gone: if an upgrade takes longer than
+five minutes while relay sessions stay open on such a node, the warning can show until that node is upgraded. The edge is the less trusted side: its numbers are bounded, an edge that reports fewer sessions than it
+holds cannot be detected, and one that reports more only produces a warning about itself. There is no alert rule for it
+built in: alert on the metric above, or on the warning in `GET /api/edges`.
+
+**What to do when an edge refuses for its own limit.** An edge of a release before the one that frees the slot of a session
+that never attached (the server and the edge count the sessions separately, and an edge before that release kept the slot of
+such a session for ever) does not recover by itself, and changing the relay section does not free those slots: **restart the
+edge agent** (`systemctl restart` of its unit, or restart the container). Sessions open through it end; new ones are accepted.
+On a release that has the fix, an edge that still refuses with its own limit is at its limit with sessions that are really
+open: the edge's status page and `seshat_edge_relay_active` show them; raise `max_streams` or close the clients' sessions.
 
 ### The edge-local ceiling
 
@@ -946,8 +1003,9 @@ If no node holds the edge's connection the client gets `edge_offline`.
 On the edge (`/metrics` and the status page): `seshat_edge_relay_enabled`, `_active`, `_sessions_total`,
 `_refused_total{reason}`, `_bytes_total{direction="to_server|to_target"}`, `_closed_total{reason}`. On the
 server: `seshat_edge_relay_server_active`, `_sessions_total`, `_refused_total{reason}`, `_closed_total{outcome}`,
-`_bytes_total{direction}`. The Edges page shows whether an edge's control connection is up and how many
-sessions are open.
+`_bytes_total{direction}`, and `seshat_edge_relay_server_refusals_total{source,code}` (relay requests answered with a refusal, by
+[where it came from](#which-limit-refused) and by code; no edge label). The Edges page shows whether an edge's control connection is up,
+how many sessions the server holds open through the edge and how many the edge itself counts.
 
 ### Where the control channel is
 
@@ -1309,6 +1367,73 @@ What keeps the two apart:
 | the edge is deleted | What it polled goes back to the server, held off for the same two minutes, before the edge is deleted (an edge that is offline never hears that it is gone). |
 | away from an edge that is **offline** | Refused with `409 edge_offline`: an edge that cannot reach the server keeps polling on the configuration it has, so moving its devices would have both poll until it is back. Repeat the request with `"force": true` to accept that; the edge stops as soon as it reconnects and its late results are refused. |
 | a change whose edge state cannot be read | Refused with `503 owner_state_unavailable` (and `Retry-After`) when the server cannot read the edges, the edge groups and the site settings within 10 seconds: a move away from an edge is decided on a fresh read of the edge's state, never on an older one, so the request fails and changes nothing, also with `"force": true`. Repeat it. |
+
+**How soon every server node sees a change.** The node that makes an owner change drops its view of who polls what at once and
+tells the other nodes through the same change notification a settings change uses (about a tenth of a second on PostgreSQL with
+`LISTEN`, within about two seconds when the server polls for changes instead). A view is **old** for a decision when the read it comes from began more than **3 seconds** before the decision was asked for.
+The view is renewed on demand, by **one reader**: at most one read of the owner state runs on a node at any time, whoever asks (a
+burst of changes, a hung database or a flood of requests cannot multiply the reads or the connections they hold; a read that fails
+is retried after half a second, and no read runs longer than the longest wait plus two seconds). A read that ends becomes the node's
+view, with the moment it began and the number of owner changes the node knew of then. A decision uses that view when the read it
+comes from began at most 3 seconds before the decision was asked for and no earlier than the last owner change the node knew of
+at that moment; if it is not so, the decision waits for the read that is running and, if that one began too early, for the next one,
+which begins when the first ends. The age is measured when the decision is **asked for**, not when the answer arrives: a decision
+that had to wait for a read uses that read however long it took (a read of 4 seconds is a valid answer to a question asked before
+it began), within the longest the caller waits: **10 seconds** for the server's own rounds (the pollers' and the prober's ticks, a
+start that waited for a worker, a port trigger, the checks that cancel a poll, the knowledge base's own lookup) and **1.5 seconds**
+for what a person or an edge waits on (poll-now, a result an edge sends, a metric sample). A tick asks once, when it begins, for all
+its devices: when one of its decisions has waited its whole time, the rest of that tick are answered "not known" at once (from the view if
+it has become good enough), so a hung database costs a tick one wait, not one per device. A view is **dropped** when an owner change that the node knows of is newer than the read it comes from.
+A change that arrives while a read runs does not void that read for the decisions that were asked before the change (they asked
+first, and the next round covers the gap); the decisions that come after the change need the next read. A decision is therefore
+answered after at most the read that is running plus one more, and a burst of changes cannot starve one. With reads that
+take up to **5 seconds** every tick is answered whatever else is asking at the same time (a read in flight plus the read the tick
+needs must fit in the 10 seconds); up to **6.5 seconds** when no owner change comes while a read runs (the read in flight is then
+already 3 seconds old when the tick asks, so only its remainder is waited for); between that and 10 seconds a tick is answered or
+not according to how the reads fall; above 10 seconds a tick is answered only when it happens to ask shortly after a read began, and
+a read is given up after 12 seconds, so from there every tick is answered "not known" and the node pauses its
+polling and says so (below). The two cases are handled differently:
+
+| | a view that is old (slow read, no change known) | a view that was dropped (a change is known) |
+|---|---|---|
+| the server **starts a poll** (the pollers, the reachability prober, the knowledge base's own SNMP lookup, poll-now by the server) | never: the round is skipped and nothing else happens. The device keeps its place in the schedule, its failure count and its metric state, and a poll that is already running is not cancelled. Poll-now answers `503 owner_state_unavailable` with `Retry-After`. | the same |
+| the server takes a **result an edge sends** (poll results, metric samples) | decided on the last view, as it always was: a slow read alone never makes the intake ask for a record again, so events and metrics from an edge are never held back by a slow database | never on that view: the edge is asked to send the record again (it is refused when the read, once it comes, shows the edge no longer owns the device); a metric sample is taken, as when the owner cannot be told |
+
+Only a positive answer takes a device out of the server's schedule or cancels a poll that is running: a view read recently enough
+for the moment of the decision that says an edge, or a hand-back hold, owns the device.
+
+**While the owners cannot be read.** When the owner state cannot be read within the wait limit, the server's polling, probing and
+cancelling pause on that **node** (all its devices, not one device): the schedules are kept, the node writes one line to its log when
+this begins and one when it ends (with how long it lasted and how many rounds were skipped), and counts the decisions it could not
+make (`seshat_tracker_owner_unknown_decisions_total`, by kind of caller; `seshat_tracker_owner_unknown_rounds_total`;
+`seshat_tracker_owner_polling_paused` is 1 while it lasts). When the owners can be read again, devices that are more than one
+interval overdue are not all polled in the first round: their next poll is spread over the interval, as for a new device. A device
+whose poll was queued for a worker when this happened keeps its place and is started by the next round. A server poll that is already
+running is not cancelled while the owner is unknown and its result is stored; it is cancelled on two positive answers, normally 2 to 4
+seconds after a hand-over. A knowledge base lookup that was postponed for this reason (this refusal only; an edge's own refusal with a wait, such as a
+limit it has reached, still counts as a failed lookup) is asked again a few seconds later and does not count as one. A known owner change followed by a read that fails makes the intake ask every edge of that node to send
+the record again, and after the existing limit (40 attempts or 2 minutes) those poll records are dropped and counted.
+
+What this guarantees: the other nodes learn of a change at once, a view from before a change a node knows of is never used to
+accept an edge's result, and the server starts no poll on a read that began more than 3 seconds before the decision was asked for.
+The poll can start when that read ends, so what it rests on is at most 3 seconds plus the length of the read (at most 10 seconds)
+old; a decision asked before a change was known, and still waiting for its read, is answered by that read when it ends (the next
+round, and for a poll that is already running the check that follows it, cover that gap). What it does **not** guarantee: a node that
+missed the announcement (an older release in the middle of a rolling upgrade sends none, a message can be lost) and whose read is
+slow can still store a former owner's result for as long as it goes on with the view it has (at most five minutes), as before. The
+lookups that only show who polls a device (the pages, the lists), the configuration served to an edge, a poll-now or a port lookup
+that the server forwards to an edge, and the placement of devices in edge groups also use the cached view, which may be older; for
+a result the edge's own checks and the receiver's decision (above) apply.
+
+**How long after an edge is cut off a hand-back still goes through without `"force": true`.** A device is moved away from
+an edge without force only while the edge counts as online. It counts as offline when the server has heard nothing from it for
+**90 seconds**; the time of its last request is written to the database at most **every 10 seconds**, and a node that did not
+serve the edge reads it from there, so the node that decides can see it up to 10 seconds late. A hand-back is therefore still
+accepted without force until about **100 seconds after the edge's last request** (the nodes compare their own clocks with the
+time another node wrote, so a clock that is off moves this by as much). The last request is at most one heartbeat before the
+cut: 30 seconds by default, so up to about two minutes after the cut in the worst case. After that the request is refused with
+`409 edge_offline`. A move to the server in that time starts the two-minute wait above, but the edge, which is only cut off,
+keeps polling on the configuration it has until it is back: use `"force": true` only when that is acceptable.
 
 Nothing about a handover compares the server's clock with the edge's: the edge is sent *durations* (how long to wait,
 how long until the next poll was due), and the times in its records are corrected by the offset the heartbeat reply gives
