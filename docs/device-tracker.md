@@ -349,6 +349,49 @@ collector, a 5 minute timeout per collector, `SESHAT_TRACKER_WORKERS` device pol
 replicas, give each one `SESHAT_TRACKER_SHARD=i/n`: a device is polled by the instance whose index
 equals the hash of the device id modulo n.
 
+### SNMP timeout and retries per device
+
+The timeout per attempt and the retry count of a device's SNMP reads come from the SNMP polling profile of its site (Settings, SNMP
+polling; with none set, 3 s and no retries on the server). One device that answers its table reads slowly should not need the
+whole site's profile changed, so a device can carry **its own** two values:
+
+| Setting | Meaning |
+|---|---|
+| `metrics.snmp_timeout_seconds` | The wait for one answer, 1 to 10 seconds. Absent: the site's profile decides. |
+| `metrics.snmp_retries` | How often a request that got no answer is sent again, 0 to 2. `0` means no repeat; absent means the site's profile decides. |
+
+They sit with the other per-device settings (`PUT /api/tracker/devices/{id}`, or the Tracked devices page, *Settings*, *Metrics*, under
+the interface filters), have no effect on anything but timing (never the SNMP version, the community or user, the port or the
+networks a profile may be used on: those stay the profile's), and apply to **every** SNMP read of the device: the tracker poll, the
+metrics poll, poll now and the SNMP reachability probe, whether or not the metrics class is switched on for it. Like the other
+settings of that object they are the device's own: saving them makes the device's metrics settings its own (the page says so), and
+`metrics_inherit: true` removes them again. A bulk change that names filters but no timing leaves each device's own timing as it is.
+A site's metrics defaults cannot carry them (they are per device).
+
+A value outside the bounds is refused with `400` and the field named (`metrics.snmp_timeout_seconds`, `metrics.snmp_retries`);
+the bounds are those an edge puts on a profile, so a value means the same wherever the device is polled. Whatever is stored is
+brought into the bounds again when it is used.
+
+A device's list entry (`GET /api/tracker/devices`, the *SNMP timing* line of the page) shows the timeout and retries its reads run
+with and where each comes from, `device` or `profile`.
+
+**Server and edges.** A device the server polls uses the values at its next poll. A device an **edge** polls gets them in the edge's
+configuration (a change reaches the edge at its next sync, like any other device setting), and the edge brings them into its own
+bounds. This needs an edge of this release or later: an older edge does not know the fields and keeps using the site's profile for the
+device. The server knows whether an edge has reported that it applies them, does not send the fields to one that has not, and says so in the device's entry:
+`snmp.override_applied` is `false` with a note, and the page shows it under *SNMP timing*, so an operator is never left believing the
+value applies. Update the edge to apply it.
+
+**What it costs a poll.** A request that gets no answer takes timeout times (retries plus one): at most 10 s times 3, so 30 s,
+with the largest values. A collector asks at most one such request per poll (after a table timed out it is read last and with smaller
+requests from the next poll on), so a single slow table cannot make a poll longer than that. A collector that reads the device once
+per VLAN or VRF pays it once for every context that does not answer, so on a device with many contexts that stay silent a large
+timeout adds up; and the SNMP reachability probe of a device that is down waits that long before it says so (it holds one of the probe's slots meanwhile;
+other devices' probes go on). A metrics poll still has its deadline
+(45 s, and for a short interval two seconds less than the interval, at least 10 s); if the deadline comes first, the poll is cut at
+that point and fails with the message that it did not finish within its limit, as for any other slow poll. With the largest values, one unanswered request fits the default deadline; two collectors that both wait that long do not,
+and with an interval below about 32 s even one may not. Choose the smallest timeout and retries that let the slow device answer.
+
 ### Polled by the server or by an edge
 
 A device is polled by **one** poller: this server (the default), an [edge](edge.md#polling-on-the-edge) on the

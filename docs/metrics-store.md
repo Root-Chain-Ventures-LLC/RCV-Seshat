@@ -5,6 +5,10 @@ interface counters, the reachability probe) in the database it already uses, SQL
 top-N queries over it. It is the data behind the metric views (a chart with overlays, the fleet interface table, the device
 health page) and the built-in alert engine ([alerting](alerting.md)). API under `/api/metrics/*`.
 
+The SNMP collection that feeds this store waits for a device's answers as long as the site's SNMP polling profile says (timeout per attempt
+and retries); one slow device can be given its own values, 1 to 10 s and 0 to 2 retries, without changing the site (see the Device Tracker
+guide, *SNMP timeout and retries per device*).
+
 Nothing here changes how metrics are routed to destinations. The store is one more tap on the event pipeline.
 
 ## What is stored
@@ -58,10 +62,10 @@ fails alone is set aside (a series row: *quarantined*, `quarantined_series`; a c
 while the other rows of the batch are written. Everything else (a read-only replica after a failover, a full disk, an I/O error, a lost
 connection, a timeout) hits every row alike: nothing is quarantined, the rows are kept, and the flush loop backs off (5 s, doubling to 5 min,
 back to normal after a good flush). If every row of a batch fails when tried alone, that is an outage too. A quarantined series drops its
-samples for an hour and is then tried again; it stays listed and its stored history stays queryable. Series rows are written in key order,
-and on PostgreSQL the last-sample times are written under row locks taken in id order, so nodes that write the same rows at once queue
-behind each other instead of waiting in a circle; this holds once every node runs this release, and a change of many existing series at
-once can still meet the hourly coarse write in the wrong order. If PostgreSQL ends a transaction as a deadlock victim it is run again (up to
+samples for an hour and is then tried again; it stays listed and its stored history stays queryable. On PostgreSQL every write of series rows
+(the series rows themselves, the last-sample times, and the removal of idle series by retention) takes its row locks in one statement per
+table and transaction, in ascending id order, before it changes anything, so nodes that write the same rows at once queue behind each other
+instead of waiting in a circle; this holds once every node runs this release. If PostgreSQL ends a transaction as a deadlock victim it is run again (up to
 six times in all); a batch that is still not written is written by a later flush (after the back-off above), and nothing is lost.
 
 **Optional at start.** If the store cannot read its state when the gateway starts, the gateway starts anyway: the store logs it, takes samples

@@ -1107,6 +1107,68 @@ the edge's bytes. `limit` reads them when the queue holds 100 events or more or 
 
 It is a reading of the numbers, not a proof; `reason` states what it used.
 
+### The ceiling of one edge stream
+
+An edge sends its events to the server on **one stream, one request at a time**: it sends a batch, waits for the answer, and only
+then sends the next. The server takes one edge's requests in order, one after the other, and works through each request on a single
+thread, so what one edge can send is bounded by what one core of the server does per record, whatever the number of cores or server
+nodes. More server nodes do not help one edge: the node that holds the edge's control connection takes its stream. When an edge
+sends more than its stream carries, the edge's queue grows until it reaches the telemetry mark (`telemetry.queue_share_percent`, see
+[Rate limit and queue share](#rate-limit-and-queue-share)), streamed telemetry samples are refused from then on, and everything in the
+queue waits longer (`lag_seconds`).
+
+**How to recognise it.** All of these at once:
+
+- `limit` is `server`, `server_processing_pct` is high (about 85 percent and more) and `request_open_pct` is near 100: a request is
+  always open and the server works for most of it.
+- `sent_per_sec`, `acked_per_sec` and `intake_per_sec` are equal and flat while `input_per_sec` is higher; the queue grows
+  (`queue_trend` is `growing`) or stands at the telemetry mark.
+- The stream takes the same number of events in every request (the batch size) at a steady number of requests a second. The edge's
+  rate is then the batch size divided by the duration of a request; on the server, `seshat_edge_stream_request_duration_seconds` (the
+  count's rate and the sum's rate give the requests a second and the mean duration) tells the same.
+- `seshat_edge_telemetry_queue_shed_total` (and `seshat_edge_polled_samples_queue_shed_total`) rise by about what the inputs bring
+  more than the stream carries, and `lag_seconds` is about the queue at the mark divided by what the stream carries. Raising
+  `telemetry.queue_share_percent` only moves the mark: the queue stands higher and the lag grows by the same factor; the stream carries
+  no more.
+
+**What the stream carried on a test host** (a shared 20-thread host, edge and server on loopback, synthetic records of about 1.2 KB
+made of 30 percent syslog, 5 percent traps, 25 percent flow records, 25 percent streamed samples and 15 percent polled samples). These
+are measurements of one setup, not promises; the server's core, the size of the records and the mix move them:
+
+| What | Figure |
+|---|---|
+| Server work for one request, any batch size | about 0.3 to 0.7 ms (the edge's row twice, the stored sequence mark, the answer) plus about 30 to 35 microseconds for each record, on SQLite and on PostgreSQL alike; a PostgreSQL that syncs every commit adds about 2 ms to each request |
+| Where that per-record time goes | reading the JSON of the record, about four fifths; uncompressing, a few percent; handing the event on and the edge's row, a few percent together |
+| One stream at the default `batch_events` 500, compressed | 11 to 21 thousand events a second, depending on how busy the host was (the same setup measured twice an hour apart) |
+| The same with a larger `batch_events`, compressed | not the same in the two windows: in the quieter one 1000, 2000 and 5000 gave 18 to 23 thousand, no clear gain over 500's 20 thousand, and 20000 gave 24 thousand (18 percent more); in the busier one 2000 gave 16.5 thousand and 5000 gave 17.5 thousand against 11 thousand at 500 (46 and 54 percent more; five runs each, taken alternately) |
+| One stream with compression off, `batch_events` 2000 to 20000 | 14 to 28 percent more than the same batch compressed (20 thousand against 16.5 thousand at 2000 in the busier window; 26 to 31 thousand against 23 to 24 thousand in the quieter one) |
+| Time between the answer to one request and the start of the next | 4 to 6 percent of the time one request takes |
+
+A request takes the time of the edge making the body (compressing, when it does) plus the time of the server working through it, one
+after the other: the server starts on a request when its body has arrived. The server's part is the figure at the top of the table
+(16 to 18 ms for 500 records); the rest of the request is the edge's.
+
+**What to change today, and what each costs.**
+
+1. **Send less on that edge.** The cheapest reliable remedy: fewer or slower subscriptions and polls on that edge, the
+   [edge-wide rate limit](#rate-limit-and-queue-share) and the telemetry rate limit where samples are the inflow, or a second edge
+   on the same network that takes part of the devices. Every edge has its own stream.
+2. **`upstream.batch_events`.** The server's work that does not grow with the batch is small (about half a millisecond a request), so
+   a larger batch cannot save much on the server; the measurements above carried from no clear gain to about half as much again,
+   depending on the window, and which part of that is the edge's own work for each request is not established. A batch also stops at
+   `upstream.batch_bytes` (4 MiB by default) when that comes first: records of the test mix reached it at about 3,000 events, so a
+   `batch_events` above what fits in 4 MiB does nothing until `batch_bytes` is raised too. The cost: a larger request takes longer
+   (about 0.8 seconds for 20000 records on the test host), so an answer, and the next batch, wait longer; a request that fails is
+   sent again whole, so a failure costs more; and the server holds the body of a request in memory while it works (up to 16 MiB of it
+   before it takes the edge's turn).
+3. **`upstream.compress` off.** It saves the server's uncompressing and the edge's compressing, which on loopback was the largest
+   gain of the settings above at large batches, but the link then carries about 19 times the bytes (about 30 KB against 620 KB for
+   500 records of the test mix). Only on a link that can carry it.
+4. **`telemetry.queue_share_percent`.** Not a remedy: it moves the mark (see above) and with it how long events wait.
+
+What the product does not offer yet: several streams for one edge, or a server that works on one request on more than one core. Both
+are a change of the product, not of a setting.
+
 ## SNMP reads
 
 An authorised client can run **on-demand SNMP reads on a device at the edge's site, through the edge**: get,
@@ -1150,7 +1212,8 @@ so an edge that is not connected answers `edge_offline`.
   under [What an edge keeps on disk](#what-an-edge-keeps-on-disk).
 - **Device budget.** At most `device_rate` SNMP requests per second (default 20) are sent to one device, whoever
   asks; a walk spends one request per GETBULK, and a request the device does not answer is repeated at most twice
-  (a credential's retries are capped at 2 and its timeout at 10 s), each repeat taking its own slot. Reads wait for
+  (a credential's retries are capped at 2 and its timeout at 10 s; a device's own timeout and retries, from the Device Tracker settings, are
+  held to the same caps and are served to an edge of this release or later only), each repeat taking its own slot. Reads wait for
   their turn rather than failing. The table of devices is bounded; past its cap reads fail with `limit_exceeded`.
   The budget is a single object on the edge and the scheduled [pollers](#polling-on-the-edge) take from it too: a
   window of reads plus scheduled polls stays under what the switch is given.

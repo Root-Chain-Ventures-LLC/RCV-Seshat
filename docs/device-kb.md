@@ -76,6 +76,19 @@ The per-lookup cost is a few hundred nanoseconds with no locks and no allocation
 sharded copy-on-write, readers do one atomic load. Measured with 10,000 devices: 166 ns per lookup on one thread, 63 ns
 aggregate across 16 threads, 0 allocations.
 
+### The same inventory object on several server nodes
+
+A record made for an object an inventory connector numbers gets an id worked out from the object (the
+site, the VRF, the connector and the object's number), the same on every node. Server nodes that import
+one inventory at the same moment, before they have read each other's rows, therefore create one record
+per object, not one each, and their copies are one record: nodes on a shared database take the copy
+written last, peers that replicate to each other merge the copies field by field. An object whose record
+an operator merged into another and that is imported again gets the same id back, and with it whatever
+per-device settings and location history were left under that id. Records made any other way (a stub from traffic, a device without an object
+number) keep a random id, and so do all records that exist already: an upgrade renames nothing and does
+not remove a duplicate an earlier release made. Two connectors that number the same device still reach
+one record only through the device's address, as before.
+
 ### Inventory devices that change address
 
 NetBox and Nautobot number every device. A seed finds a device by that number first, so a device
