@@ -1000,9 +1000,20 @@ its note that the binding was chosen on the classified value. A device that gets
 collectors from its next poll (more SNMP requests per poll), and where the vendor's metric binding replaces a generic collector
 its CPU or storage series change their labels (packs.md lists what
 changes). There is no switch for it: a record that names the device's vendor and OS is bound on the record, always. The result is worked out when the device's identity first becomes known or changes and when
-the packs are reloaded, not on every poll, and it costs no SNMP request. A device an edge polls is still bound on the record's
-text alone: the edge does not use the rules in this release, and for such a device the server shows the classified value and
-the binding the edge uses (`binding_basis` `record`).
+the packs are reloaded, not on every poll, and it costs no SNMP request. A device an edge polls is bound the same way, by an edge that has
+been upgraded to the release that evaluates the rules: the edge reads the same `classify.yaml` files of the packs it received from
+the server, takes the device's `sysObjectID` and `sysDescr` from its copy of the device record (the edge sends no extra SNMP
+request for it), and applies the same decision as the server's own poller. Its poll results say which value the binding was chosen
+on, and the device shows `binding_basis` `classified` with the classified value, exactly as for a device the server polls; what
+the edge reports is shown and is never written into the record. An edge that has not been upgraded keeps binding on the record's
+text alone, and its devices show `binding_basis` `record`: a server-only upgrade changes nothing for them. The identity on the record
+comes from the knowledge base's Active SNMP polling (off by default, per site; [device-kb.md](device-kb.md)), which for a device an
+edge owns is carried out through the edge: a device is classified once that polling has read its `sysObjectID` and `sysDescr`.
+While it is off for the site, or until it has run for the device, the device is bound on its record as before. An edge-polled
+device is bound from the classification at the first poll after the edge has synchronised the record, not necessarily the very
+next poll. What an edge reported for its latest poll is known to the server node that received the result; another node shows what
+the server itself computes from the same record and packs, which is the same value except while the edge's copy of the record or its
+packs lag.
 
 ## Roles and the API
 
