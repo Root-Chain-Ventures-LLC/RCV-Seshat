@@ -1009,7 +1009,9 @@ the edge reports is shown and is never written into the record. An edge that has
 text alone, and its devices show `binding_basis` `record`: a server-only upgrade changes nothing for them. The identity on the record
 comes from the knowledge base's Active SNMP polling (off by default, per site; [device-kb.md](device-kb.md)), which for a device an
 edge owns is carried out through the edge: a device is classified once that polling has read its `sysObjectID` and `sysDescr`.
-While it is off for the site, or until it has run for the device, the device is bound on its record as before. An edge-polled
+While it is off for the site, or until it has run for the device, the device is bound on its record as before. Each
+entry of `GET /api/tracker/devices` says whether its record has one (`has_identity`, and the record's `sys_object_id`), and the
+response's `identity` section counts the listed devices `with` and `without`: the devices the rules can and cannot decide for. An edge-polled
 device is bound from the classification at the first poll after the edge has synchronised the record, not necessarily the very
 next poll. What an edge reported for its latest poll is known to the server node that received the result; another node shows what
 the server itself computes from the same record and packs, which is the same value except while the edge's copy of the record or its

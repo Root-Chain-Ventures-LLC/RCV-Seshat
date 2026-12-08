@@ -1131,7 +1131,13 @@ produced), `sent_per_sec` (delivered upstream), `acked_per_sec` (how far the ser
 `intake_per_sec` (accepted by the cluster's nodes), and `queue_trend_per_sec` with `queue_trend` (growing, draining,
 steady). `request_open_pct` is how much of the window a stream request was open and `server_processing_pct` the share
 of that time the server worked (reading and decompressing the batch, decoding, handing events on) rather than waited for
-the edge's bytes. `limit` reads them when the queue holds 100 events or more or is growing:
+the edge's bytes. `limit` reads them when there is a backlog or the queue is growing. A queue the edge delivers within
+two seconds at the rate the server acknowledges (and never fewer than 100 events) is the queue of a working stream, not
+a backlog: on a busy edge its depth moves by hundreds of events between two heartbeats, so below that depth the trend is
+`steady` and the limit `none`. That depth follows the acknowledged rate, so a fast edge shows no limit for a queue of
+some thousands of events that it delivers within those two seconds. A link the edge reports as down, and a sender that
+sent nothing in the window, are named from 100 events on whatever the rate was. A queue that grows past that depth is
+reported as growing:
 
 | `limit` | Reading | Look at |
 |---|---|---|
