@@ -99,8 +99,9 @@ raw-relay what an edge received.
 - **Seeing slow requests.** A stream request that takes more than 2 s (or is aborted for an idle body, or answered busy) is logged
   as `slow edge stream request`, at most once per 30 s per edge, with the edge id, `bytes` and `records` read, `lock_wait`,
   `body_wait` (time waiting for the edge's bytes), `processing` (everything after the body), of which `store` (the edge's row,
-  its mark and statistics) and `intake` (decoding, enrichment, the sink), `total`, with the intake split: `intake_polls` (poll
-  records) and `intake_polls_took`, `intake_events` (event records decoded and enriched) and `intake_events_took`,
+  its mark and statistics) and `intake` (decoding, enrichment, the sink), `total`, with the intake split: `intake_decode` (the
+  decoding of the records, as time on the clock: it runs on several goroutines, see `SESHAT_EDGE_DECODE_WORKERS`), `intake_polls`
+  (poll records) and `intake_polls_took`, `intake_events` (event records enriched) and `intake_events_took`,
   `intake_metric_owner` (the question whether the edge is the device's poller, for SNMP metric samples) and `intake_sink` (the sink's
   `Accept`, summed over the records), and, when the request's poll records reached the tracker store, what the store did with
   them: `apply_calls`, `apply_obs`, how many observations took the batch path (`apply_batched`, multi-row statements) and how many
@@ -491,7 +492,7 @@ admitted by either: they keep the edge-wide limit and whatever room the queue ha
 |---|---|---|
 | Token bucket | `telemetry.max_events_per_second`, default 20000, burst equal to the rate | 50000 a second, burst 200000 (two polls of a device at the hardest series cap, 100000); not a setting |
 | Queue mark | `telemetry.queue_share_percent`, default 50 percent of the queue | 70 percent of the queue, or the telemetry share when that is higher |
-| Refused samples are counted | `seshat_edge_telemetry_rate_limited_total`, `seshat_edge_telemetry_queue_shed_total` | `seshat_edge_polled_samples_rate_limited_total`, `seshat_edge_polled_samples_queue_shed_total` |
+| Refused samples are counted | `seshat_edge_telemetry_rate_limited_total`, `seshat_edge_telemetry_queue_shed_total` | `seshat_edge_polled_samples_rate_limited_total`, `seshat_edge_polled_samples_queue_shed_total`, `seshat_edge_polled_samples_no_room_total` |
 
 **What the mark is measured against.** The size of the **whole** upstream queue, every kind of event in it, as the edge last looked it
 up (every 250 ms), plus what the edge has admitted since and what is still on its way into the queue. Each metric sample, streaming or
@@ -544,6 +545,32 @@ that at once (many devices at the hardest series cap whose polls overlap) sees i
 polled-sample rate limit`; the remedy is to spread the polls: a longer metrics interval for some devices, fewer polling workers
 (`snmp_read.poll_workers` in the edge's configuration, the Edges page's *Polling workers*), or lower series caps.
 
+**A poll hands its samples over at the pace the stream's buffer takes them.** Between the router and the upstream disk queue a destination holds
+32,768 events in memory. A poll that hands over tens of thousands of samples at once (a device with the series cap raised towards its maximum of
+100,000, or several large polls that finish together) can offer them faster than the destination renders and writes them, and what does not fit in
+that buffer is lost. The edge's poll therefore looks at the room in the buffer before each chunk of at most 1,024 samples, waits a few
+milliseconds while there is none, and leaves about a quarter of the buffer free for traps, syslog and flows (about, because several polls that
+read the same room can pass it by a chunk each). The wait happens only in the poll's own work: the receive path of traps, syslog and flows never
+waits for a poll, and does not share a lock or a channel with it.
+
+The wait ends when the poll has seen no room at all for a quarter of a second in a row, or after 9 seconds in all (less when the poll's own
+deadline leaves less). Then the poll makes one last pass: it offers every sample it has left straight to the buffer, which takes what fits, and the
+samples it does not take are **refused for lack of room**, counted, and named in the poll report like the two refusals above: the poll is
+`partial` and says `N of M samples were refused because the upstream stream's buffer had no room for them within the time a poll may wait`. On an edge
+whose stream is at its ceiling, and whose buffer the other inputs keep above three quarters full, a poll therefore costs a quarter of a second of
+waiting, hands over what fits and reports the rest with the reason `room`; it does not hold a polling worker for seconds. The edge counts the
+refused samples in `seshat_edge_polled_samples_no_room_total`, the heartbeat carries the count (`admission.polled_no_room`, left out while it is
+zero), and the server counts them by reason in `seshat_tracker_edge_metric_samples_refused_total{reason="room"}`.
+
+What is exact: for a poll that completes, the samples the buffer took are the samples the poll offered less the samples it reports refused. A sample
+that is lost after the buffer (by the disk queue when it is full, or on the stream to the server) is counted where it was before, in the queue and
+stream counters, not in the poll's report. A poll refused for room means the stream (or the disk under its queue) could not take the samples as fast
+as one poll produced them: lower the series cap of the device, spread the polls of large devices over different times (a longer metrics interval for
+some, fewer polling workers), and read [The ceiling of one edge stream](#the-ceiling-of-one-edge-stream) for what one stream carries and how to tell
+that it is the limit. The pacing is a change of the edge: an edge that is not upgraded keeps handing its samples over at once, and a server or an
+edge of the previous release works with one of this release in either direction (an edge of the previous release sends no reason for room and its
+lost samples are not reported; a server of the previous release ignores the reason and shows those samples as dropped without one).
+
 **What to set on an edge that carries heavy flow traffic.** Size the upstream queue for the outage you want to ride out
 (`upstream.queue_max_mb`): the flow rate times the record size times the time. Keep `telemetry.queue_share_percent` at its default
 unless the edge runs streaming telemetry that matters more than flows; raising it also raises the polled mark when it goes above 70.
@@ -555,9 +582,9 @@ a value that does not have the shape its `value_type` says) is refused whole and
 (`seshat_edge_metric_records_refused_total`), and one edge may send at most 100000 samples a second
 (`seshat_edge_metric_rate_limited_total`).
 
-**Reading it on the server.** The edge reports the four counters and the queue's fullness in its heartbeat. `GET /api/edges` and the
+**Reading it on the server.** The edge reports its refusal counters and the queue's fullness in its heartbeat (`polled_no_room` is left out while it is zero). `GET /api/edges` and the
 Edges page show them as `admission` (`telemetry_rate_limited`, `telemetry_queue_shed`, `polled_rate_limited`, `polled_queue_shed`,
-`queue_percent`), apart from `dropped`, which counts the events the edge lost to its edge-wide rate limit and a full queue. An edge of
+`polled_no_room`, `queue_percent`), apart from `dropped`, which counts the events the edge lost to its edge-wide rate limit and a full queue. An edge of
 an earlier release reports no `admission` block and only the one `dropped` number.
 
 ### Secrets on the edge
@@ -604,6 +631,7 @@ time before every edge has renewed drops the older CA and locks the stragglers o
 | `SESHAT_EDGE_TLS_CERT`, `_KEY` | Use a public certificate on that listener instead of one from the edge CA. |
 | `SESHAT_EDGE_REQUIRE_MTLS` | `1` refuses bearer tokens on every listener; edges must then use the dedicated listener. |
 | `SESHAT_EDGE_TOKEN_MAX_AGE` | Lifetime of an edge bearer token, default `400d`, `0` = never (see Authentication). |
+| `SESHAT_EDGE_DECODE_WORKERS` | Goroutines that decode the records of one edge stream request, `1` to `16`; default `4` (or the number of CPUs if fewer). Only the JSON decoding is spread over them; the sequence checks, the hand-over to the pipeline and the ack stay on the request's own goroutine, in stream order, so what the edge sees does not change. `1` decodes one record at a time, as before. The goroutines are per request (up to four requests of one edge are taken at a time), so a high number on a server with many busy edges asks for more CPUs than it has; leave the default unless a measurement says otherwise. An invalid value stops the server at start. |
 
 Roles: **admin** writes everything (create, configure, rotate, revoke, rotate CA); an **operator** holding the `edges` area changes the configuration except its trust sections (`relay`, `snmp_read`, `upstream`, `outputs`, `brand`, the telemetry listener's `allow_list`, `dialout_listen`, `dialout_capture_dir` and TLS material, and turning the SNMP passthrough's community redaction off), resyncs an edge and manages groups and members; the relay and SNMP reads through an edge need the separate permission `edges.reach`; enrolment, credential rotation, revocation, CA rotation and the groups' shared address (VRRP) stay with administrators; **viewer** and the other operators read; **user** gets `403`. See [Role areas](security.md#role-areas).
 Every write is in the audit log (the token never is). The enrolment token is returned once, with
@@ -628,7 +656,7 @@ Every write is in the audit log (the token never is). The enrolment token is ret
 | `SESHAT_SECRET_KEY` | Not needed. |
 
 Prometheus: `/metrics` on the status listener (`seshat_edge_link_up`, `_assigned_sequence`, `_acked_sequence`,
-`_events_in_total`, `_events_sent_total`, `_events_rate_limited_total`, `_telemetry_rate_limited_total`, `_telemetry_queue_shed_total`, `_polled_samples_rate_limited_total`, `_polled_samples_queue_shed_total`, plus the usual input, queue and KB
+`_events_in_total`, `_events_sent_total`, `_events_rate_limited_total`, `_telemetry_rate_limited_total`, `_telemetry_queue_shed_total`, `_polled_samples_rate_limited_total`, `_polled_samples_queue_shed_total`, `_polled_samples_no_room_total`, plus the usual input, queue and KB
 families and process metrics); on the server `seshat_edge_up`, `_last_seen_timestamp_seconds`,
 `_queue_depth`, `_lag_seconds`, `_events_received_total`, `_events_duplicate_total` per edge, plus
 `seshat_edge_sequence_jumps_rejected_total` and `seshat_edge_auth_refused_total{reason}`; the skew metrics are in [Version skew](#version-skew). A member of a group with VRRP

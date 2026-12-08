@@ -308,7 +308,7 @@ stored, never on the fields the request happens to carry:
   Go templates that run on the delivery path for every event. An operator creates no destination with one and changes no text of one; the text of each of those fields must stay exactly what is stored (empty included: taking an administrator's
   template away, or moving a `template`-format destination to another format, changes what it sends and is refused with `403 field_admin_only`); every other
   field of such a destination stays editable. The render limits (an output of 1 MiB per event, a
-  budget of steps and bytes, a wall-clock backstop of two seconds) are there to catch an administrator's mistake, not to hold an operator off: a template
+  budget of steps and bytes that weighs every action, a wall-clock backstop of two seconds; the webhook body template is held to them as well, see `docs/outputs.md`) are there to catch an administrator's mistake, not to hold an operator off: a template
   can still use up to the clock for every event. An operator gains destinations with the built-in formats;
 * a destination of type `file` (it writes on the server's disk) and a destination whose stored target is loopback or link-local, or a name that does not
   resolve (it may be local): an operator creates no file destination, and a request of an operator that edits one of these may name **only the keys
