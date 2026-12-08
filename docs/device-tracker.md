@@ -987,6 +987,23 @@ A device with no binding and no tracker settings is not on that page; `GET /api/
 sheet under Devices) carries `role_match`, `role_class` and `tracker_binding` for every device, so you can see why "Spine"
 was not picked up.
 
+### Binding on the classified vendor and OS
+
+A binding that names a vendor compares the device record's own vendor and OS text, which an inventory import or an operator
+wrote. When that text matches no vendor binding (an empty OS, a platform name spelled in a way the bindings do not list) and the
+device has answered a poll with a `sysObjectID` or `sysDescr` that a classification rule of a pack recognises
+(packs.md) with `medium` or `high` confidence, the binding, for the
+tracker and for the metrics class, is chosen on the vendor and OS that rule gives. Nothing is written into the record: the
+device detail and the Tracked devices list show the classified value next to the record's, with the rule and its confidence
+(`classified`), `binding_basis` says `record` or `classified`, and the poll report names the rule (`classified_rule`) and says in
+its note that the binding was chosen on the classified value. A device that gets a vendor binding this way runs that vendor's
+collectors from its next poll (more SNMP requests per poll), and where the vendor's metric binding replaces a generic collector
+its CPU or storage series change their labels (packs.md lists what
+changes). There is no switch for it: a record that names the device's vendor and OS is bound on the record, always. The result is worked out when the device's identity first becomes known or changes and when
+the packs are reloaded, not on every poll, and it costs no SNMP request. A device an edge polls is still bound on the record's
+text alone: the edge does not use the rules in this release, and for such a device the server shows the classified value and
+the binding the edge uses (`binding_basis` `record`).
+
 ## Roles and the API
 
 | Endpoint | user | viewer | operator, admin |

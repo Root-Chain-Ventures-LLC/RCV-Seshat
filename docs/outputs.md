@@ -134,8 +134,10 @@ The protection applies once every node of a cluster runs this release: an older 
 cluster still keeps the secret on an address change.
 
 **What this covers.** Connectors (token, auth value, URL credentials), output destinations (named
-secrets, header values, URL credentials) and streaming-telemetry targets (password, client key) follow
-this rule, as do the SNMP polling communities (see the device knowledge base guide). Already strict: alert
+secrets, header values, URL credentials), the local outputs of an edge's configuration (the key of a
+`syslog` or `raw_relay` output; see [Edge](edge.md#local-outputs-and-their-secrets)) and streaming-telemetry
+targets (password, client key) follow this rule, as do the SNMP polling communities (see the device
+knowledge base guide). Already strict: alert
 channels, single sign-on settings and the Device Tracker API sources. Not a disclosed credential: the
 integration-event webhook signing secret follows its URL (it signs deliveries rather than being disclosed to the receiver), and the cluster
 BGP MD5 key is never transmitted. Known limit: a connector URL template with the device address in the host

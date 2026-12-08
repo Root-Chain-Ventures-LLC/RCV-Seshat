@@ -234,10 +234,44 @@ as `manual`.
 `GET` a URL template with `{ip}` filled in; map fields out of the JSON by dotted path
 (`data.0.hostname`, `hw.vendor`, array indexes are numbers). 404 means "no such device"; any other
 non-200 is an error, not "unknown". Optional auth header (value sealed), optional seed URL that
-returns the whole inventory (then `ip` must be mapped). Known limit: when the URL template has the
-device address placeholder in the host (`https://{ip}.example.com/...`), the stored credential is sent
-to every device address that is looked up; bounding that by an address allow-list is not part of this
-release.
+returns the whole inventory (then `ip` must be mapped).
+
+**Allowed networks (`allowed_cidrs`).** When the URL template has the device address placeholder in
+the host (`https://{ip}/...`, `https://{ip}.example.com/...`), each request goes to the address of the
+device looked up, with everything it carries: the auth header value, the user info, and the path and
+query of the template, which are treated as a secret wherever they are shown. Device records can come
+from an import. The connector therefore carries a list of
+networks (CIDR prefixes or single addresses, IPv4 and IPv6, stored in canonical form, at most 256 entries,
+as for SNMP polling profiles; the console form has a field for it). It applies only when the host comes from
+the placeholder; with a fixed host, or with `{ip}` only in the path or query, there is no list to give and
+none is stored.
+
+* **Required.** A save of an enabled connector with the placeholder in its host is refused without the
+  list (field error on `allowed_cidrs`), whether or not an auth header value is set: a token can sit in
+  the user name, the path or a query parameter of any name, so the rule does not try to tell.
+* **Outside the list: no request.** A lookup for an address outside the list is not made, so nothing is
+  sent there. It is counted: `seshat_connector_refused_addresses_total` (all connectors) and
+  `refused_addresses` in the connector's view (since the server started, kept across saves). The device
+  is treated as not found by this connector.
+* **Widening.** What is stored stays only while the list reaches nothing it did not reach before, as for
+  the allowed networks of an SNMP polling profile. A save that adds a network (a prefix not inside one
+  of the stored ones; an empty stored list counts as every address) is refused with `credential_scope`
+  (HTTP 422) when it leaves the auth header value blank (field `auth_value`) or sends the template back
+  in its shown form, `scheme://host:port/***` (field `url_template`): enter the value and the whole
+  template again to save it. Narrowing, reordering and writing the same networks differently keep both.
+* **Test.** The test action calls a documentation address in place of the device address. With a list
+  set, that address is outside it and the test makes no request (it says so).
+* **Who.** Creating or changing such a connector, its list included, stays with administrators (docs/security.md,
+  Role areas).
+
+**Upgrading.** A connector of this shape that was saved before the list existed keeps working exactly as
+before (an upgrade never pauses it). It is flagged: its view carries `needs_allowed_cidrs: true` and a
+warning, the console shows a badge on it, and the server logs one warning for it at start. Its next save
+needs the list (set it to the networks your devices are in; giving a list does not require entering the
+credential again, as it can only narrow where requests go). Until then requests still go to every
+address looked up, so set the list soon. A disabled connector is not flagged and can still be saved; the
+list is asked for when it is enabled. In a cluster, set the list once every node runs this release: a
+node on an earlier release does not know the field and stores the connector without it when it saves.
 
 ### Reverse DNS
 

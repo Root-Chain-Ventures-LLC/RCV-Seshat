@@ -340,6 +340,17 @@ know, is refused and counted as `rejected`.
 - Enable it in the Edges drawer (Passthrough), or by setting `"passthrough": true` in the edge's `syslog`, `snmp` and
   `flow` blocks.
 
+## Local outputs and their secrets
+
+A local output's secret (the TLS key of a `syslog` or `raw_relay` output) stays with the address it was stored for
+and with a transport that is not weaker, the rule of the server's [destinations](outputs.md#destinations). When a
+save points the output at another type, host or port, or switches TLS or certificate verification off, changes the CA
+bundle or server name, or swaps the stream protocol for a weaker one (tls, then tcp, then udp), the stored key is
+not carried over: the answer lists it in `secrets_dropped` (names only) and the `edge.config` audit entry carries
+the same list and the redacted target; enter the key again in that save. A key named in the saving request is kept.
+This is decided on the server; an edge needs no upgrade for it. A telemetry target moved to another edge or group
+(`run_on`) keeps its credentials, because edges are enrolled components of this server.
+
 ## What an edge keeps on disk
 
 `edge.json` (mode 0600, written atomically in a 0700 directory) holds the edge's private key, certificate,
