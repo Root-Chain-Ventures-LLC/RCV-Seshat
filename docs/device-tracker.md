@@ -1006,7 +1006,15 @@ the server, takes the device's `sysObjectID` and `sysDescr` from its copy of the
 request for it), and applies the same decision as the server's own poller. Its poll results say which value the binding was chosen
 on, and the device shows `binding_basis` `classified` with the classified value, exactly as for a device the server polls; what
 the edge reports is shown and is never written into the record. An edge that has not been upgraded keeps binding on the record's
-text alone, and its devices show `binding_basis` `record`: a server-only upgrade changes nothing for them. The identity on the record
+text alone, and its devices show `binding_basis` `record`: a server-only upgrade changes nothing for them. To see beforehand
+what the upgrade of an edge changes, read `classified_preview` in `GET /api/tracker/devices`: a device whose edge does not evaluate
+the rules (or whose edge group has not assigned it to a member yet) carries it when the classified value would change what the
+device runs with: the tracker `binding` it would get, the `metric_collectors` it would run, and the `rule` and its `confidence`.
+A class that stays the same is left out (a device whose record already matches a vendor's metric binding shows no
+`metric_collectors` there), and a device without the field stays exactly as it is. The response's `classified_previews` counts
+them: `devices`, and of those `tracker` and `metrics`. It is the server's reading, from its own copy of the record and its own
+packs; an edge decides from the copies it has synchronised. The field goes away once the edge that polls the device reports that
+it evaluates the rules. The identity on the record
 comes from the knowledge base's Active SNMP polling (off by default, per site; [device-kb.md](device-kb.md)), which for a device an
 edge owns is carried out through the edge: a device is classified once that polling has read its `sysObjectID` and `sysDescr`.
 While it is off for the site, or until it has run for the device, the device is bound on its record as before. Each
