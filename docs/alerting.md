@@ -284,6 +284,42 @@ hour of the week (see below). Example: a switch that usually has 40 members down
   (the API shows the object), so a node of the previous release that reads the rule sees an ordinary threshold at the floor; it ignores the two new tables. Correlation
   itself is still governed by the `alert_correlation` gate: while a node without it is in the cluster the rule is paused as before, whatever its `min_members`.
 
+### Feed areas: one incident for an area in outage
+
+A correlation rule can follow a [status feed](status-feeds.md) (`feed_area`: `feed`, `suppress`, `title`, `summary`; in the editor, "Follow a status feed").
+While an area of the feed is out, the open incidents of the rule whose site is listed under that area (the feed's area-to-sites mapping) are gathered under
+**one area incident per feed area**: an ordinary alert of the rule with `incident_kind="area"`, `incident_level="2"` and `incident_group="<feed id>/<area id>"`.
+The switch and site incidents stay open and keep their own page; the area incident lists them as its groups. A site is matched by its name, trimmed and
+ignoring case. The area incident is worked out again on every leader pass from the open incidents and the feed's last document; nothing about it is stored
+apart from the alert itself, so any replica that takes the lease reaches the same answer.
+
+- **Without an outage, or without `feed_area`, nothing changes.** No area incident exists and no group is held back.
+- **`suppress` on.** A gathered incident carries `suppressed: correlation:<area incident id>` and is not notified; the area incident is. Off: the groups notify
+  as before and the area incident is one more incident.
+- **A group is held back only if no one loses a notification by it.** The area incident carries the site and tenant its groups share (when they do not share
+  one, it carries none). A group is held back only if every enabled notification policy that matches the group also matches the area incident; a group a
+  policy would notify but the incident would not reach (a policy limited to one site, device or tenant, while the area spans several) stays adopted and listed
+  but notifies as it does without the option. The incident shows these groups as "Notifies on its own" and the rule's status counts them (`correlation.feed.not_held_back`).
+- **A group that opens after the outage began** is gathered when it opens. An area incident opens when at least one group of the rule is down in the area.
+- **The area is restored.** The suppression lifts at once, so a group that is still down notifies on its own. The area incident stays open as `restored` and lists
+  only the groups that started before the restoration. It resolves when none of them is open, or by the rule's `auto_resolve_s`. Ports that stay down after the
+  restoration therefore stand alone.
+- **The feed is stale or failing.** A feed counts as fresh while its last good fetch is no older than the longer of three intervals and five minutes. On a stale
+  feed nothing new is gathered and nothing is held back (suppression of an open area incident is lifted); an existing area incident stays open, marked
+  `feed_stale`, and is never resolved as restored on data that is old; once no group of the rule is left under it, it resolves ("feed state unknown, no group left"). A feed that does not exist is a note in the rule's status, not a save error.
+- **A site listed under two areas** is gathered by the area that has been out the longest; when that one is restored the other takes it over.
+- **Closed by hand**, the area incident opens again after the rule's hold-off if the area is still out.
+- **What the incident shows.** The area's name, customers out of served and since when Seshat saw it go out (the area's own figures), the groups with their
+  counts and whether each is held back, and the state. The crew and start figures of the document carry no area, so they are shown as **feed-wide**: how many
+  open outages the whole feed has, how many have a crew, the earliest start. They are never presented as the area's.
+- **Not modelled:** the dry run and the replay of a rule do not model areas (the answer says so under `not_modelled`); the area incident has no notification
+  template of its own beyond `title` and `summary`; only correlation rules follow a feed.
+
+The incident's labels are `area`, `area_name`, `area_state` (`out` or `restored`), `area_since`, `area_customers_out`, `area_customers_served`,
+`area_restored_at`, `feed`, `feed_id`, `feed_stale`, `sites`, `site_count`, `feed_outages`, `feed_outages_crew` and `feed_earliest_start`; they can be used in
+policy matchers and notification templates. The rule's status (`correlation.feed`) says whether the feed is `ok`, `stale` or `missing` and how many of its areas
+are out. This is server side only and needs no edge upgrade.
+
 ### What is probably going on: cause, impact, severity
 
 Every incident of a correlation rule carries a **cause**, a **confidence** (`low`, `medium`, `high`) and the **evidence** behind them, computed when it

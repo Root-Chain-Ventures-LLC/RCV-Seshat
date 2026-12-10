@@ -68,6 +68,20 @@ Series, dataset `seshat.metric`, owned by `feed:<name>` (the feed's name behind 
 | `feed/area/customers-out` | `area` | Customers out in one area. |
 | `feed/area/customers-served` | `area` | Customers served in one area. |
 
+## Areas and their sites
+
+A feed can say which sites sit in each area of its document, so that a correlation rule following the feed can gather the incidents of an area that is out
+(see [Feed areas](alerting.md#feed-areas-one-incident-for-an-area-in-outage)). In Settings, Status feeds, each feed has an "Areas and their sites" box: an area id
+(the region id of the document; the list offers the ids seen in the last test and the areas now out) and the site names under it, one per line. It is saved on its own with
+`PUT /api/feeds/{id}/area-sites` (`{"area_sites": {"<area id>": ["<site>", ...]}}`; an empty map clears it, same role area as the feed), not with the feed's other settings, and
+editing it keeps the feed's state. An id that the last test did not list is flagged "not in the document".
+
+- A site name matches the name of a site exactly, except that case and spaces at the ends do not count. A site may be listed under several areas.
+- Bounds: 500 sites per area, 20,000 site/area pairs in all, 64 characters per name.
+- **Fresh.** A feed's areas count only while its last good fetch is no older than the longer of three intervals and five minutes. After that nothing is gathered or held back from it.
+- `GET /api/feeds` shows the areas that are out now (`out_areas`), and a test (`POST /api/feeds/test`) lists every area of the document (`areas`).
+- The areas carry no crew or start time: the document gives those for the whole feed only.
+
 ## Choices worth knowing
 
 - The area id is the region's `id` alone, always. Only one data set is read (see `data_set`); if the one chosen is missing from a later document, that document is invalid: nothing changes and the status shows the error.
