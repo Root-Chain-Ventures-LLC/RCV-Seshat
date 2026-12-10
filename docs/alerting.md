@@ -65,7 +65,7 @@ explicitly (`{event_code}`, or a matcher `event_code = LINK-UPDOWN`).
 ### Event rules
 
 `match` is a route expression (the grammar of [routes](outputs.md); the same fields, evaluated without allocation) on any
-dataset: traps, syslog, `seshat.reachability`, tracker events. `dataset` limits the rule to one dataset before the
+dataset: traps, syslog, `seshat.reachability`, tracker events, `seshat.feed` (the changes of a [status feed](status-feeds.md); the label `area` is the id of the feed's area; the default key is the device, so name `{device}/{area}` as the `key` for one alert per area). `dataset` limits the rule to one dataset before the
 expression runs, which is cheaper and recommended. `clear` is an optional second expression that resolves the alert
 (link-down cleared by link-up, device-down by device-up); `key` sets the identity. Without `clear` the alert resolves
 `auto_resolve_s` seconds after the last matching event (default one hour).

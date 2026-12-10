@@ -248,6 +248,7 @@ names, the engine IDs, the connector configurations; names only, never a secret)
 | `packs` | upload, activate, roll back and deactivate packs |
 | `mibs` | upload and delete MIB files |
 | `metric-settings` | the metric store's flush interval and what it records (not `enabled`, the disk budget, the series caps, `pending_mb` or the idle days) |
+| `feeds` | status feeds: add, change, delete, test and fetch-now of the external JSON documents the server fetches ([status feeds](status-feeds.md)). In no preset: a feed makes the server fetch from an address the holder names (https only, behind the outbound address rules), so an administrator ticks it on purpose (`custom`). A viewer reads no feed |
 
 **Routes and destinations together decide where events go.** An operator holding both can send the whole event stream to any address
 the server may reach (private addresses included). Grant them together on purpose; `as-before` grants neither.
@@ -272,7 +273,7 @@ before (the first five areas) is unchanged and not repeated.
 
 <!-- operator-gains:end -->
 
-**Presets.** `operations` (the default) grants all of the areas above; `as-before` grants the first five, which are what an operator could
+**Presets.** `operations` (the default) grants all of the areas above except `feeds`; `as-before` grants the first five, which are what an operator could
 change before areas existed. Choose either in one click, or tick areas one by one (`custom`). A preset follows the code: a later release
 that changes what `operations` grants changes it for everybody who chose it (or did not choose), and says so once in the audit log
 (`role_areas.preset_changed`, the areas added and removed) and on the Role permissions card ("changed by release x.y.z");
@@ -344,7 +345,7 @@ the address of a connector, destination or telemetry target drops what was store
 
 **Scoped operators.** An operator limited to some sites or tenants is refused every
 area that changes global objects (`inputs`, `routes`, `destinations`, `edges`, `connectors`, `packs`, `mibs`,
-`metric-settings`) with `403 out_of_scope`, and `GET /api/me` leaves those areas out of its list. Limited means anything but scope all:
+`metric-settings`, `feeds`) with `403 out_of_scope`, and `GET /api/me` leaves those areas out of its list. Limited means anything but scope all:
 a single-sign-on scope, a token scoped to some sites or tenants, **and an operator token or single-sign-on operator with no scope at all**,
 which is limited like a scoped one (it also sees no Device Tracker data). The only caller that holds the global areas is an operator whose scope is all:
 a token created with scope `*` (a `*` in sites or tenants is stored as scope all, and the token list shows `all`), or a single-sign-on

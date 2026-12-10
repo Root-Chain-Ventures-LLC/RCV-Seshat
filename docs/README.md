@@ -20,6 +20,7 @@ The pages below are the operator's view of each part. Start with the deployment 
 | Flow input | [`inputs/flows.md`](inputs/flows.md) | NetFlow v5/v9, IPFIX, sFlow, J-Flow/NetStream/NSEL, templates, sampling, GeoIP (bring your own), roll-ups |
 | Streaming telemetry input | [`inputs/telemetry.md`](inputs/telemetry.md) | gNMI and Juniper JTI dial-in, Cisco MDT / Juniper / gNMI dial-out, the `seshat.metric` event, device-side configuration examples |
 | Device knowledge base | [`device-kb.md`](device-kb.md) | How a device becomes known, connectors (NetBox, Nautobot, CSV, HTTP, DNS, opt-in SNMP polling), review actions, the device index and backfill |
+| Status feeds | [`status-feeds.md`](status-feeds.md) | External JSON status documents (an outage map) read on a schedule: events, metric series, failure behaviour, settings, egress |
 | Routing and outputs | [`outputs.md`](outputs.md) | The route expression grammar, destination types, queues and retries, secrets, the shared message bus |
 | Device Tracker | [`device-tracker.md`](device-tracker.md) | How location is determined, uplink exclusion, polling and per-VLAN contexts, event-driven sightings, freshness, watch lists, the lookup API, the read-only guarantee |
 | Device Tracker portal | [`device-tracker-portal.md`](device-tracker-portal.md) | Data modes, SSO setup, scoping, redaction, audit |

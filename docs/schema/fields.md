@@ -56,6 +56,7 @@ Conventions that apply to every field:
 | `seshat.device` | `state` | one revision of a device knowledge-base record |
 | `seshat.metric` | `metric` | one streaming-telemetry sample (gNMI, Cisco MDT, Juniper JTI, Dell OS10, or sFlow interface counters) or one SNMP-polled metric: one value |
 | `seshat.reachability` | `event` | one device reachability state change (down, up, restarted) from the Device Tracker's ICMP and SNMP probes |
+| `seshat.feed` | `event` | one change seen in an external status feed (an area's customers out, an outage, the feed's own availability) |
 
 ## Field tables
 
@@ -80,7 +81,7 @@ Conventions that apply to every field:
 | `event.category` | keyword[] | ECS | C | all | ECS event category list (`network`, `authentication`, `host`, `configuration`, ...). Pack mappings set it; the default is `network`. | `["network"]` |
 | `event.type` | keyword[] | ECS | O | all | ECS event type list (`info`, `connection`, `start`, `end`, `change`, `denied`, ...). | `["info"]` |
 | `event.action` | keyword | ECS | O | all | What happened. Traps: the action a pack maps the notification to (IF-MIB `linkDown` and `linkUp` become `interface-down` and `interface-up`, like the vendor syslog mappings), else the notification name; the name itself stays in `seshat.trap.name`. Tracker: `sighting`, `interval-opened`, `interval-extended`, `interval-closed`, `watch.hit`, `unknown.appeared`. Flows: `flow` (NSEL firewall events: `flow-created`, `flow-denied`, `flow-deleted`). Reachability: `device-down`, `device-up`, `device-restarted`. Alerts: `alert-fired`, `alert-resolved`, `alert-closed`, `alert-ack`, `alert-unack`, `alert-flapping`. | `interface-down` |
-| `event.dataset` | keyword | ECS | Y | all | One of `seshat.trap`, `seshat.syslog`, `seshat.flow`, `seshat.flow_rollup`, `seshat.tracker`, `seshat.device`, `seshat.metric`, `seshat.reachability`, `seshat.alert`, `seshat.passthrough`. The routing key for data streams. | `seshat.trap` |
+| `event.dataset` | keyword | ECS | Y | all | One of `seshat.trap`, `seshat.syslog`, `seshat.flow`, `seshat.flow_rollup`, `seshat.tracker`, `seshat.device`, `seshat.metric`, `seshat.reachability`, `seshat.feed`, `seshat.alert`, `seshat.passthrough`. The routing key for data streams. | `seshat.trap` |
 | `event.module` | keyword | ECS | Y | all | Always `seshat`. | `seshat` |
 | `event.id` | keyword | ECS | Y | all | Unique event id (ULID, generated at receive time). Stable across retries and destinations, so it is safe as a document id for de-duplication. | `01K7XEXAMPLE0TRAP00000001` |
 | `event.created` | date | ECS | Y | all | When Seshat received (or, for roll-ups and device records, produced) the event. | `2026-10-12T14:03:07.440Z` |
@@ -454,6 +455,33 @@ Set by trap mappings (packs/dell/mappings/traps.yaml) for chassis alarms, so a p
 | `seshat.reachability.basis` | keyword | seshat | O | reachability | On `device-down`: the checks the verdict rests on, `icmp+snmp`, `icmp` or `snmp-only`. An `snmp-only` verdict (ICMP unavailable or off) is weaker: a wrong SNMPv2c community is silence too. | `icmp+snmp` |
 | `seshat.reachability.cause` | keyword | seshat | O | reachability | On `device-restarted`: `uptime_went_backwards`. sysUpTime went backwards: the device or its SNMP agent restarted (the value does not tell which). | `uptime_went_backwards` |
 | `seshat.reachability.probed_by` | keyword | seshat | O | reachability | Who ran the probe: `server`, or `edge:<id>`. | `server` |
+
+### `seshat.feed.*`
+
+An event of a status feed names the feed (`seshat.feed.id`, `name`, `format`) and the area or the outage it is about. `host.name` and `seshat.device.name` carry the feed's name (on the `seshat.metric` series of a feed, `feed:<name>`), `seshat.source.site` the feed's site setting. Every text taken from the document is cut to 160 characters. See [Status feeds](../status-feeds.md).
+
+| Field | Type | Origin | Req | Datasets | Description | Example |
+|---|---|---|---|---|---|---|
+| `seshat.feed.id` | keyword | seshat | Y | feed | The feed's id (its setting). | `example-feed` |
+| `seshat.feed.name` | keyword | seshat | Y | feed | The feed's name (its setting; the id when it has none). | `Example Feed` |
+| `seshat.feed.format` | keyword | seshat | Y | feed | The format the document was read with. | `nisc-outage-map` |
+| `seshat.feed.updated_at` | date | seshat | O | feed | The time the document says it was made (not the time it was fetched; `@timestamp` is that). Absent when the document does not say. | `2026-10-12T14:05:00Z` |
+| `seshat.feed.initial` | boolean | seshat | O | feed | `true` on the events of the first fetch of a feed (a feed just added, or its address changed): they state what is out, they do not say it just started. Absent otherwise. | `true` |
+| `seshat.feed.failures` | long | seshat | O | feed | On `feed-unavailable`: how many fetches in a row failed. | `5` |
+| `seshat.feed.error` | keyword | seshat | O | feed | On `feed-unavailable`: why the last fetch failed, in a few words. | `HTTP 503` |
+| `seshat.feed.area.id` | keyword | seshat | C | feed | On `area-outage-*` events: the area: the region's id, in the one data set the feed reads (its `data_set` setting). | `area-1` |
+| `seshat.feed.area.description` | keyword | seshat | O | feed | The area's description in the document. | `Example Area 1` |
+| `seshat.feed.area.out` | long | seshat | C | feed | Customers out in the area now (0 on `area-outage-restored`). | `30` |
+| `seshat.feed.area.served` | long | seshat | C | feed | Customers served in the area. | `1000` |
+| `seshat.feed.area.percent_out` | double | seshat | C | feed | `out` as a percentage of `served`, to two decimals (0 when `served` is 0). | `3` |
+| `seshat.feed.area.previous_out` | long | seshat | O | feed | On `area-outage-changed` and `area-outage-restored`: the count before the change. | `12` |
+| `seshat.feed.outage.id` | keyword | seshat | C | feed | On `outage-*` events: the outage's id in the document. | `OUT-1001` |
+| `seshat.feed.outage.out` | long | seshat | C | feed | Customers out in the outage (on `outage-closed`: as last seen). | `12` |
+| `seshat.feed.outage.started_at` | date | seshat | O | feed | When the outage began, as the document says. | `2026-10-12T13:40:00Z` |
+| `seshat.feed.outage.crew_assigned` | boolean | seshat | C | feed | Whether a crew is assigned. | `false` |
+| `seshat.feed.outage.planned` | boolean | seshat | C | feed | Whether the outage is planned. | `false` |
+
+`event.action` of the dataset: `area-outage-started`, `area-outage-changed`, `area-outage-restored`, `outage-created`, `outage-updated`, `outage-closed`, `feed-unavailable`, `feed-recovered`.
 
 ### `seshat.alert.*`
 
