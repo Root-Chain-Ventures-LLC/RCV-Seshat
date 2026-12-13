@@ -570,9 +570,11 @@ the poller that owns it, with two checks:
   `SESHAT_TRACKER_REACH_TIMEOUT` (default 2 s) for the last reply. The result is up (any reply), the average
   round-trip time and the loss in percent. A reply counts when its identifier, sequence and random payload are ours,
   from whatever address it comes (a device with several addresses, or a router, may answer from another one).
-- **SNMP up**: one `sysUpTime.0` GET with the device's own credential profile (the profile polling uses, through
+- **SNMP up**: one GET with the device's own credential profile (the profile polling uses, through
   the same read-only session, target rules and per-device rate limit). It answers whether the device talks SNMP
-  and gives its uptime, so an **uptime that goes backwards is a restart**.
+  and gives its uptime (`sysUpTime.0`), so an **uptime that goes backwards is a restart**. The same request also asks for
+  `sysDescr.0` and `sysObjectID.0`, so the number of SNMP requests of a probe is one, as before ([the identity the probe
+  reads](#the-identity-the-probe-reads)).
 
 **On by default**, with an interval of **60 s** and **3** failed probes in a row before a device is called down. The
 settings are in the tracker settings (Tracked devices, *Settings and data*, *Reachability probes*; `GET`/`PUT
@@ -1016,14 +1018,37 @@ them: `devices`, and of those `tracker` and `metrics`. It is the server's readin
 packs; an edge decides from the copies it has synchronised. The field goes away once the edge that polls the device reports that
 it evaluates the rules. The identity on the record
 comes from the knowledge base's Active SNMP polling (off by default, per site; [device-kb.md](device-kb.md)), which for a device an
-edge owns is carried out through the edge: a device is classified once that polling has read its `sysObjectID` and `sysDescr`.
-While it is off for the site, or until it has run for the device, the device is bound on its record as before. Each
+edge owns is carried out through the edge, or from the [reachability probe](#the-identity-the-probe-reads), which reads both values in
+the request it already sends and so classifies a device where Active SNMP polling is off: a device is classified once either has read its
+`sysObjectID` and `sysDescr`. While neither has run for the device (the probes and Active SNMP polling are both off for the site, or
+the first probe has not run), the device is bound on its record as before. Each
 entry of `GET /api/tracker/devices` says whether its record has one (`has_identity`, and the record's `sys_object_id`), and the
 response's `identity` section counts the listed devices `with` and `without`: the devices the rules can and cannot decide for. An edge-polled
 device is bound from the classification at the first poll after the edge has synchronised the record, not necessarily the very
 next poll. What an edge reported for its latest poll is known to the server node that received the result; another node shows what
 the server itself computes from the same record and packs, which is the same value except while the edge's copy of the record or its
 packs lag.
+
+### The identity the probe reads
+
+A device is classified from its own answers, its `sysObjectID` and `sysDescr` ([Binding on the classified vendor and OS](#binding-on-the-classified-vendor-and-os)).
+The probe reads both in the request it already sends (one GET of `sysUpTime.0`, `sysDescr.0` and `sysObjectID.0`), with
+every probe, and the server puts them on the device record as an SNMP fact: the same source and confidence as the answer
+of the knowledge base's Active SNMP lookup, so a value an operator or an inventory entered is kept and the classification
+rules read it as they read a looked-up one. A record is written only when a value differs from what it holds, so a probe
+that finds the same identity again writes nothing. This is what classifies a device on a site where **Active SNMP
+polling is off** (it is off by default, per site): the device is bound by the classification after its first probe, with
+no further request to it. It works the same for a device an edge polls: the edge reports the two values with the probe's
+record, and the server applies them after the checks it makes for every result of that edge (the edge owns the device
+now, and the device is in the edge's site and VRF); an identity reported for a device the edge does not poll is refused
+with the rest of the result and counted with the other refusals.
+
+A device whose agent answers the uptime but not the two other objects (a `noSuchObject`, a value of another type) is up
+as ever and keeps the identity it had. A device that refuses the larger request as a whole (an error status, or a v1 agent's noSuchName) is read with one more request, for
+the uptime alone, and is asked for the identity again only once a day, so its uptime and restarts are still seen; silence and a rejected credential are not retried. Not covered: a site with the reachability probes **off** gets no identity from
+this; it still needs Active SNMP polling for the site, or an inventory that gives the devices a vendor. An edge needs
+to be of the release that sends the identity (an earlier edge sends none, and nothing changes for its devices); a server of
+an earlier release ignores it.
 
 ## Roles and the API
 
@@ -1069,7 +1094,7 @@ SQLite, which has no schemas, the same views exist as `tracker_public_<view>`.
   operator; Seshat never polls an unknown device. Each profile only ever polls its allowed networks
   (when none are listed, any device an operator enabled for tracking; never an address known only from
   traffic) and never loopback, link-local or multicast addresses ([details](device-kb.md#where-polling-is-allowed-to-go)).
-- The [reachability probe](#reachability) is one SNMP GET of `sysUpTime.0` through the same `Session` and an ICMP echo
+- The [reachability probe](#reachability) is one SNMP GET of `sysUpTime.0`, `sysDescr.0` and `sysObjectID.0` through the same `Session` and an ICMP echo
   request; it sends nothing else to a device.
 - The [pollers on an edge](edge.md#polling-on-the-edge) are these same pollers: the same `Session`, the same source
   scan, and the same never-poll, allowed-networks, allow-list and ceiling checks, made on the edge before a datagram leaves.

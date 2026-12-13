@@ -650,6 +650,7 @@ Every write is in the audit log (the token never is). The enrolment token is ret
 | `SESHAT_EDGE_RELAY_CEILING`, `SESHAT_EDGE_RELAY_CEILING_FILE`, `SESHAT_EDGE_RELAY_MAX_MODE` | The edge's own bound on the relay the server may configure ([Relay](#the-edge-local-ceiling)). |
 | `SESHAT_EDGE_SNMP_CEILING`, `SESHAT_EDGE_SNMP_CEILING_FILE` | The edge's own bound on where SNMP reads may go ([SNMP reads](#the-edge-local-ceiling-for-snmp-reads)). |
 | `SESHAT_EDGE_VRRP_CEILING`, `SESHAT_EDGE_VRRP_CEILING_FILE` | The edge's own bound on the addresses its group's VRRP configuration may make it hold ([the edge-local ceiling for VRRP](#the-edge-local-ceiling-for-vrrp)). |
+| `SESHAT_EDGE_FEED_HOSTS`, `SESHAT_EDGE_FEED_HOSTS_FILE`, `SESHAT_EDGE_FEED_MAX_BYTES`, `SESHAT_EDGE_FEED_TIMEOUT`, `SESHAT_EDGE_FEED_ALLOW_PRIVATE` | What the edge may fetch for a status feed when the server asks it to: the host allow-list (default none: everything refused), the size and time ceilings and whether private addresses are allowed. Only these settings decide ([Status feeds](status-feeds.md#fetching-through-an-edge)). |
 | `SESHAT_EDGE_SNMP_SOURCE` | The address, or the name of the network interface, the edge sends SNMP to devices from (the reads and the pollers). Wins over the server's `snmp_read.source_address` ([Poll source address](#poll-source-address)). |
 | `SESHAT_SNMP_TRAP_LISTEN`, `SESHAT_SYSLOG_UDP_LISTEN`, `SESHAT_SYSLOG_TCP_LISTEN`, `SESHAT_FLOW_*_LISTEN` | Local listen addresses, used when the server's configuration leaves them empty. |
 | `SESHAT_PACKS_DIR` | Packs shipped with the install; the server's packs replace them. |
@@ -1705,8 +1706,8 @@ a line per device with its status and next poll). On the edge `/metrics`: `sesha
 
 With [reachability probes](device-tracker.md#reachability) on (the default; the tracker settings, with a per-site override, and
 `SESHAT_TRACKER_REACH=0` on a server node to turn them off there), the server sends the settings of the edge's site to every edge that polls devices (the `reach` part of the tracker section of the configuration: interval, echo
-count, timeout, failures before down, which checks), and the edge probes the devices it owns: an ICMP echo and a
-`sysUpTime.0` GET with the device's profile. The probe is the server's own prober, run under
+count, timeout, failures before down, which checks), and the edge probes the devices it owns: an ICMP echo and one GET of
+`sysUpTime.0`, `sysDescr.0` and `sysObjectID.0` with the device's profile (one request, as before). The probe is the server's own prober, run under
 the edge's rules:
 
 - **One poller.** A device is probed by the edge that owns it, under exactly the conditions of a scheduled poll: the edge
@@ -1741,6 +1742,13 @@ the edge's rules:
   half the probe interval (an edge that probes faster than it was told is flooding); these are counted as refused and never
   retried. Over its own rate (200 records a second per edge with the poll records) the edge is asked to retry. A result that is
   not newer than the last one taken for the device is dropped by the state.
+- **The device's identity.** The probe's one GET also returns `sysDescr.0` and `sysObjectID.0`, and the edge sends them as optional
+  fields of the SNMP part of the record. The server applies them to the device record as an SNMP fact, after the checks above (the
+  edge owns the device now, the device is in the edge's site and VRF), only when they differ from what the record holds, and so the
+  [classification rules](device-tracker.md#binding-on-the-classified-vendor-and-os) decide for a device on a site where Active SNMP
+  polling is off. An identity for a device the edge does not poll is refused with the rest of the result. Values are bounded (a
+  `sysObjectID` that is not a dotted object id is dropped). **This part needs the edge upgraded**: an earlier edge sends no identity
+  and nothing changes for its devices, and an earlier server ignores the fields. A site without reachability probes is not covered.
 - **Status and metrics.** The edge's status page shows the reachability probes (settings, the ICMP socket, probes by
   check and result, refusals, cancellations). On the edge `/metrics`: `seshat_edge_poll_reach_probes_total{check,result}`,
   `_refused_total{rule}`, `_probes_cancelled_total`, `_send_failures_total`, `_icmp_available` and `_running`.
