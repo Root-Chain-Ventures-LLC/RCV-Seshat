@@ -671,7 +671,7 @@ settings of Seshat grant neither, and they are not changed; to turn ICMP on, cho
 
 | Where | Setting |
 |---|---|
-| Docker Compose | add `sysctls: {net.ipv4.ping_group_range: "65532 65532"}` to the service ([`deploy/compose/reach-icmp.example.yaml`](../deploy/compose/reach-icmp.example.yaml)), or `cap_add: [NET_RAW]` |
+| Docker Compose | add `sysctls: {net.ipv4.ping_group_range: "65532 65532"}` to the service ([`deploy/compose/reach-icmp.example.yaml`](../deploy/compose/reach-icmp.example.yaml)). `cap_add: [NET_RAW]` alone is not enough: the service runs as uid 65532 and does not keep the capability |
 | Kubernetes (Helm) | the chart value `tracker.pingGroupRange: "65532 65532"` (a pod sysctl, a safe one on current Kubernetes), or the `NET_RAW` capability |
 | systemd (`seshat`, `seshat-edge`) | the host sysctl `net.ipv4.ping_group_range = <gid> <gid>` with the gid of the unit's group (`id -g seshat`), or the drop-in that grants `CAP_NET_RAW` ([packaging](packaging.md#capabilities)) |
 
@@ -691,6 +691,11 @@ poller, the probers' counters), and `GET /api/tracker/status` the same section. 
 `_stale_results_total`, `_transitions_lost_total`, `_save_errors_total`, and for the server's own prober `_probes_total{check,result}`,
 `_refused_total{rule}`, `_probes_cancelled_total`, `_send_failures_total`, `_icmp_available`, `_running`,
 `_overruns_total` and `_max_lag_seconds`.
+
+## IP inventory
+
+The tracker's ICMP probe is also used by the [IP inventory sweep](ip-inventory.md), which compares the prefixes and IP addresses in NetBox with what answers: every address of a prefix you opt in is probed about once a day, and a change of class makes a `seshat.inventory` event. It is a separate feature with its own settings (`SESHAT_INVENTORY*`) and is off by default.
+
 
 ## Event-driven sightings
 

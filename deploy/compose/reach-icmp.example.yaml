@@ -12,8 +12,8 @@
 # socket and widens nothing on the host. The range is the service's own group only, "65532 65532" (the image's
 # uid/gid): a wide range such as "0 2147483647" is refused with EINVAL when the container runs in a user namespace
 # (rootless Docker, userns-remap), because the range may only name gids that are mapped there, and it grants the
-# socket to groups that have no use for it. If you run the service as another gid, use that. The alternative is
-# cap_add: [NET_RAW] (a raw socket); the sysctl is the smaller grant.
+# socket to groups that have no use for it. If you run the service as another gid, use that. cap_add: [NET_RAW] alone
+# does not work here: the service runs as uid 65532 and a non-root process does not keep the capability.
 services:
   seshat:
     sysctls:

@@ -31,6 +31,7 @@
             "seshat.metric",
             "seshat.reachability",
             "seshat.feed",
+            "seshat.inventory",
             "seshat.alert",
             "seshat.passthrough"
           ]
@@ -247,6 +248,28 @@
       },
       "then": {
         "$ref": "#/$defs/dataset_feed"
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "event"
+        ],
+        "properties": {
+          "event": {
+            "required": [
+              "dataset"
+            ],
+            "properties": {
+              "dataset": {
+                "const": "seshat.inventory"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/dataset_inventory"
       }
     },
     {
@@ -4404,6 +4427,387 @@
         "seshat"
       ],
       "$comment": "seshat.feed: changes seen in external status feeds the server fetches (an area's customers out went up, down or back to zero, an outage was created, updated or closed, a feed became unavailable)."
+    },
+    "dataset_inventory": {
+      "type": "object",
+      "properties": {
+        "@timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ecs": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string",
+              "const": "8.11.0"
+            }
+          },
+          "required": [
+            "version"
+          ]
+        },
+        "data_stream": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "logs"
+            },
+            "dataset": {
+              "type": "string",
+              "const": "seshat.inventory"
+            },
+            "namespace": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "maxLength": 100
+            }
+          },
+          "required": [
+            "type",
+            "dataset",
+            "namespace"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "labels": {
+          "type": "object"
+        },
+        "event": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "event",
+                "metric",
+                "state"
+              ]
+            },
+            "category": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "action": {
+              "type": "string"
+            },
+            "dataset": {
+              "type": "string",
+              "const": "seshat.inventory"
+            },
+            "module": {
+              "type": "string",
+              "const": "seshat"
+            },
+            "id": {
+              "type": "string"
+            },
+            "created": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "ingested": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "severity": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 7
+            }
+          },
+          "required": [
+            "kind",
+            "category",
+            "dataset",
+            "module",
+            "id",
+            "created"
+          ]
+        },
+        "observer": {
+          "type": "object",
+          "properties": {
+            "vendor": {
+              "type": "string"
+            },
+            "product": {
+              "type": "string",
+              "const": "Seshat"
+            },
+            "version": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "gateway"
+              ]
+            },
+            "ip": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "anyOf": [
+                  {
+                    "format": "ipv4"
+                  },
+                  {
+                    "format": "ipv6"
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "vendor",
+            "product",
+            "version"
+          ]
+        },
+        "host": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "ip": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "anyOf": [
+                  {
+                    "format": "ipv4"
+                  },
+                  {
+                    "format": "ipv6"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "related": {
+          "type": "object",
+          "properties": {
+            "ip": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "anyOf": [
+                  {
+                    "format": "ipv4"
+                  },
+                  {
+                    "format": "ipv6"
+                  }
+                ]
+              }
+            },
+            "hosts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "seshat": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+$"
+            },
+            "source": {
+              "type": "object",
+              "properties": {
+                "listener": {
+                  "type": "string"
+                },
+                "input": {
+                  "type": "string",
+                  "enum": [
+                    "snmp",
+                    "syslog",
+                    "flow",
+                    "poller",
+                    "edge",
+                    "telemetry"
+                  ]
+                },
+                "site": {
+                  "type": "string"
+                },
+                "vrf": {
+                  "type": "string"
+                },
+                "edge": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "device": {
+              "$ref": "#/$defs/shared_seshat_device"
+            },
+            "enrichment": {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "partial",
+                    "full"
+                  ]
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "kb_observed_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "backfilled": {
+                  "type": "boolean"
+                },
+                "fields": {
+                  "type": "object"
+                },
+                "origins": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              },
+              "required": [
+                "level"
+              ],
+              "additionalProperties": false
+            },
+            "route": {
+              "type": "object",
+              "properties": {
+                "matched": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "destinations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "inventory": {
+              "type": "object",
+              "properties": {
+                "prefix": {
+                  "type": "string"
+                },
+                "prefix_id": {
+                  "type": "integer"
+                },
+                "vrf": {
+                  "type": "string"
+                },
+                "address": {
+                  "type": "string"
+                },
+                "class": {
+                  "type": "string",
+                  "enum": [
+                    "netbox_active_silent",
+                    "unknown_live",
+                    "identity_mismatch",
+                    "retired_silent",
+                    "ok"
+                  ]
+                },
+                "previous_class": {
+                  "type": "string",
+                  "enum": [
+                    "netbox_active_silent",
+                    "unknown_live",
+                    "identity_mismatch",
+                    "retired_silent",
+                    "ok"
+                  ]
+                },
+                "answered": {
+                  "type": "boolean"
+                },
+                "silent_sweeps": {
+                  "type": "integer"
+                },
+                "netbox_status": {
+                  "type": "string"
+                },
+                "netbox_device": {
+                  "type": "string"
+                },
+                "sys_name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "prefix",
+                "prefix_id",
+                "address",
+                "class",
+                "answered",
+                "silent_sweeps"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schema_version",
+            "device",
+            "enrichment",
+            "inventory"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "@timestamp",
+        "ecs",
+        "data_stream",
+        "event",
+        "observer",
+        "seshat"
+      ],
+      "$comment": "seshat.inventory: class changes of the IP inventory sweep (an address NetBox calls active went silent, an address answers that NetBox does not know, a sysName that is not the NetBox device's, and the return to ok)."
     },
     "dataset_alert": {
       "type": "object",

@@ -650,7 +650,7 @@ Every write is in the audit log (the token never is). The enrolment token is ret
 | `SESHAT_EDGE_RELAY_CEILING`, `SESHAT_EDGE_RELAY_CEILING_FILE`, `SESHAT_EDGE_RELAY_MAX_MODE` | The edge's own bound on the relay the server may configure ([Relay](#the-edge-local-ceiling)). |
 | `SESHAT_EDGE_SNMP_CEILING`, `SESHAT_EDGE_SNMP_CEILING_FILE` | The edge's own bound on where SNMP reads may go ([SNMP reads](#the-edge-local-ceiling-for-snmp-reads)). |
 | `SESHAT_EDGE_VRRP_CEILING`, `SESHAT_EDGE_VRRP_CEILING_FILE` | The edge's own bound on the addresses its group's VRRP configuration may make it hold ([the edge-local ceiling for VRRP](#the-edge-local-ceiling-for-vrrp)). |
-| `SESHAT_EDGE_FEED_HOSTS`, `SESHAT_EDGE_FEED_HOSTS_FILE`, `SESHAT_EDGE_FEED_MAX_BYTES`, `SESHAT_EDGE_FEED_TIMEOUT`, `SESHAT_EDGE_FEED_ALLOW_PRIVATE` | What the edge may fetch for a status feed when the server asks it to: the host allow-list (default none: everything refused), the size and time ceilings and whether private addresses are allowed. Only these settings decide ([Status feeds](status-feeds.md#fetching-through-an-edge)). |
+| `SESHAT_EDGE_FEED_HOSTS`, `SESHAT_EDGE_FEED_HOSTS_FILE`, `SESHAT_EDGE_FEED_MAX_BYTES`, `SESHAT_EDGE_FEED_TIMEOUT`, `SESHAT_EDGE_FEED_ALLOW_PRIVATE` | What the edge may fetch for a status feed when the server asks it to: the host allow-list (default none: everything refused), the size and time ceilings and whether private addresses are allowed. Only these settings decide ([Status feeds](status-feeds.md#fetching-through-an-edge)). The list also has to hold the hosts of a feed's area polygon document and map `config.json` when that feed is fetched through this edge. |
 | `SESHAT_EDGE_SNMP_SOURCE` | The address, or the name of the network interface, the edge sends SNMP to devices from (the reads and the pollers). Wins over the server's `snmp_read.source_address` ([Poll source address](#poll-source-address)). |
 | `SESHAT_SNMP_TRAP_LISTEN`, `SESHAT_SYSLOG_UDP_LISTEN`, `SESHAT_SYSLOG_TCP_LISTEN`, `SESHAT_FLOW_*_LISTEN` | Local listen addresses, used when the server's configuration leaves them empty. |
 | `SESHAT_PACKS_DIR` | Packs shipped with the install; the server's packs replace them. |
@@ -1793,6 +1793,11 @@ no samples and no status record are sent, and the member that takes the device o
 first metrics poll, as it does for the tracker poll. The metrics class has its own schedule (60 s spread inside the
 interval), so a device handed over starts its metrics cadence at a spread time after the hold rather than inheriting the
 previous poller's.
+
+## IP inventory sweep on an edge
+
+An edge that reports the sweep capability in its heartbeat (`sweep_support`; shown on its view as `sweep_support`) can sweep the prefixes of the IP inventory whose site it polls ([IP inventory](ip-inventory.md)). The server lists the prefix jobs in the polling configuration (up to 2,000), the edge probes the addresses on their schedule and sends the raw results to the server in batches of at most 500 (poll records of the kind `sweep`). The classes, the history and the events are worked out on the server. A job needs the edge's lease (and, for an edge group, the group's lease); a job whose hand-over hold has not passed is not started. An edge without the capability is never given a job: a prefix assigned to it is shown with the sweeper `none` rather than swept from the server.
+
 
 ## Edge HA
 

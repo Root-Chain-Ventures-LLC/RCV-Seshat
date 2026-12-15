@@ -57,6 +57,7 @@ Conventions that apply to every field:
 | `seshat.metric` | `metric` | one streaming-telemetry sample (gNMI, Cisco MDT, Juniper JTI, Dell OS10, or sFlow interface counters) or one SNMP-polled metric: one value |
 | `seshat.reachability` | `event` | one device reachability state change (down, up, restarted) from the Device Tracker's ICMP and SNMP probes |
 | `seshat.feed` | `event` | one change seen in an external status feed (an area's customers out, an outage, the feed's own availability) |
+| `seshat.inventory` | `event` | one class change of an address of the IP inventory sweep ([IP inventory](../ip-inventory.md)) |
 
 ## Field tables
 
@@ -482,6 +483,24 @@ An event of a status feed names the feed (`seshat.feed.id`, `name`, `format`) an
 | `seshat.feed.outage.planned` | boolean | seshat | C | feed | Whether the outage is planned. | `false` |
 
 `event.action` of the dataset: `area-outage-started`, `area-outage-changed`, `area-outage-restored`, `outage-created`, `outage-updated`, `outage-closed`, `feed-unavailable`, `feed-recovered`.
+
+### `seshat.inventory.*`
+
+An event of the IP inventory sweep says that an address changed class. It is emitted on a class change only: not for the first sighting of an address that is `ok`, and not when an address leaves the inventory. `host.name` and `seshat.device.name` carry the address, `seshat.source.site` the site of the prefix and `seshat.source.vrf` its VRF. Strings taken from NetBox or from the device are cut to a fixed length. See [IP inventory](../ip-inventory.md).
+
+| Field | Type | Origin | Req | Datasets | Description | Example |
+|---|---|---|---|---|---|---|
+| `seshat.inventory.prefix` | keyword | seshat | Y | inventory | The prefix the address is in, as NetBox has it. | `203.0.113.0/24` |
+| `seshat.inventory.prefix_id` | long | seshat | Y | inventory | The id Seshat gave the prefix (the one the API uses). | `12` |
+| `seshat.inventory.vrf` | keyword | seshat | O | inventory | The prefix's VRF; absent for the global table. | `example-vrf` |
+| `seshat.inventory.address` | keyword | seshat | Y | inventory | The address. | `203.0.113.25` |
+| `seshat.inventory.class` | keyword | seshat | Y | inventory | The class the address has now: `netbox_active_silent`, `unknown_live`, `identity_mismatch`, `retired_silent` or `ok`. | `netbox_active_silent` |
+| `seshat.inventory.previous_class` | keyword | seshat | O | inventory | The class it had before; absent when it had none yet. | `ok` |
+| `seshat.inventory.answered` | boolean | seshat | Y | inventory | Whether the address answered its last probe (ICMP echo or the SNMP read). | `false` |
+| `seshat.inventory.silent_sweeps` | long | seshat | Y | inventory | How many probes in a row got no answer. | `3` |
+| `seshat.inventory.netbox_status` | keyword | seshat | O | inventory | The NetBox status in force: the assigned device's, else the IP's own. | `active` |
+| `seshat.inventory.netbox_device` | keyword | seshat | O | inventory | The NetBox device the address is assigned to. | `switch3.example.com` |
+| `seshat.inventory.sys_name` | keyword | seshat | O | inventory | The sysName the address answered with, when the identity read ran. | `switch3.example.com` |
 
 ### `seshat.alert.*`
 

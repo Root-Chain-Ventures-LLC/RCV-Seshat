@@ -61,7 +61,7 @@ Fields: `event.{dataset,kind,module,action,id,category,type,severity}`, `message
 `seshat.device.{status,id,name,vendor,model,os,site,role,tenant,pack,tags}`,
 `seshat.enrichment.level`, `seshat.trap.{oid,name,mib,enterprise,version,pdu_type}`,
 `seshat.metric.{path,name,source,subscription}`, `seshat.metric.labels.<key>`, `seshat.reachability.{check,state}`, `seshat.feed.{id,name,format,initial}`, `seshat.feed.area.{id,description,out}`,
-`seshat.feed.outage.{id,out}` ([status feeds](status-feeds.md)) and `known`.
+`seshat.feed.outage.{id,out}` ([status feeds](status-feeds.md)), `seshat.inventory.{prefix,vrf,address,class,previous_class,netbox_status}` ([IP inventory](ip-inventory.md)) and `known`.
 Short names: `severity`, `dataset`, `input`, `listener`, `vendor`, `model`, `device`, `site`, `role`,
 `tenant`. `GET /api/outputs/meta` lists them all.
 

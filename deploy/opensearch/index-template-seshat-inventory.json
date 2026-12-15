@@ -1,0 +1,79 @@
+{
+  "index_patterns": [
+    "logs-seshat.inventory-*"
+  ],
+  "data_stream": {},
+  "priority": 200,
+  "version": 1,
+  "composed_of": [
+    "seshat-core"
+  ],
+  "_meta": {
+    "managed_by": "seshat",
+    "seshat_schema_version": "1.0",
+    "ecs_version": "8.11.0",
+    "description": "Seshat seshat.inventory data streams: class changes of the IP inventory sweep (an address NetBox calls active went silent, an address answers that NetBox does not know, a sysName that is not the NetBox device's, the return to ok)."
+  },
+  "template": {
+    "settings": {
+      "index": {
+        "number_of_shards": 1,
+        "number_of_replicas": 1
+      }
+    },
+    "mappings": {
+      "properties": {
+        "seshat": {
+          "dynamic": false,
+          "properties": {
+            "inventory": {
+              "properties": {
+                "prefix": {
+                  "type": "keyword",
+                  "ignore_above": 1024
+                },
+                "prefix_id": {
+                  "type": "long"
+                },
+                "vrf": {
+                  "type": "keyword",
+                  "ignore_above": 1024
+                },
+                "address": {
+                  "type": "keyword",
+                  "ignore_above": 1024
+                },
+                "class": {
+                  "type": "keyword",
+                  "ignore_above": 1024
+                },
+                "previous_class": {
+                  "type": "keyword",
+                  "ignore_above": 1024
+                },
+                "answered": {
+                  "type": "boolean"
+                },
+                "silent_sweeps": {
+                  "type": "long"
+                },
+                "netbox_status": {
+                  "type": "keyword",
+                  "ignore_above": 1024
+                },
+                "netbox_device": {
+                  "type": "keyword",
+                  "ignore_above": 1024
+                },
+                "sys_name": {
+                  "type": "keyword",
+                  "ignore_above": 1024
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

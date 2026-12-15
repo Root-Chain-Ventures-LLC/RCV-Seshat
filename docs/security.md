@@ -237,7 +237,7 @@ names, the engine IDs, the connector configurations; names only, never a secret)
 |---|---|
 | `alerting` | rules, silences, maintenance windows, policies, notification channels, alert settings; acknowledge and close alerts |
 | `port-classes` | port class selectors, overrides and suggestions |
-| `tracker` | Device Tracker settings, polled devices, polling ownership, API sources, watch and approved lists, OUI data, poll now |
+| `tracker` | Device Tracker settings, polled devices, polling ownership, API sources, watch and approved lists, OUI data, poll now, the [IP inventory](ip-inventory.md) (which prefixes are swept and how; reading it needs the area and an unscoped account) |
 | `devices` | adopt, merge, ignore and import devices |
 | `inbox` | mute unknown OIDs, syslog templates and unknown flow elements |
 | `inputs` | syslog, flow, SNMP and telemetry settings, SNMP engine IDs and SNMPv3 users (secrets are written, never read back) |

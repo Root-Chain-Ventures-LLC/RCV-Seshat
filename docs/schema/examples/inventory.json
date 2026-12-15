@@ -1,0 +1,43 @@
+{
+  "@timestamp": "2026-12-14T09:12:41.500Z",
+  "ecs": { "version": "8.11.0" },
+  "data_stream": { "type": "logs", "dataset": "seshat.inventory", "namespace": "exo" },
+  "event": {
+    "kind": "event",
+    "category": ["network"],
+    "type": ["info"],
+    "action": "class-changed",
+    "dataset": "seshat.inventory",
+    "module": "seshat",
+    "id": "01K7XEXAMPLE0INVENT00001",
+    "created": "2026-12-14T09:12:41.500Z",
+    "severity": 4
+  },
+  "observer": {
+    "vendor": "Example Org",
+    "product": "Seshat",
+    "version": "0.1.0",
+    "name": "collector-1.example.com",
+    "type": "gateway"
+  },
+  "message": "203.0.113.25 in 203.0.113.0/24: netbox_active_silent (was ok)",
+  "host": { "name": "203.0.113.25", "ip": ["203.0.113.25"] },
+  "related": { "ip": ["203.0.113.25"], "hosts": ["203.0.113.25"] },
+  "seshat": {
+    "schema_version": "1.0",
+    "source": { "listener": "inventory", "input": "sweep", "site": "example-site-a" },
+    "device": { "status": "unknown", "name": "203.0.113.25", "site": "example-site-a" },
+    "enrichment": { "level": "none" },
+    "inventory": {
+      "prefix": "203.0.113.0/24",
+      "prefix_id": 12,
+      "address": "203.0.113.25",
+      "class": "netbox_active_silent",
+      "previous_class": "ok",
+      "answered": false,
+      "silent_sweeps": 3,
+      "netbox_status": "active",
+      "netbox_device": "switch3.example.com"
+    }
+  }
+}

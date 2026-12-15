@@ -15,6 +15,7 @@ Data-stream templates for the common schema in [`docs/schema`](../../docs/schema
 | `index-template-seshat-tracker.json` | `seshat-tracker` for `logs-seshat.tracker-*` |
 | `index-template-seshat-reachability.json` | `seshat-reachability` for `logs-seshat.reachability-*` |
 | `index-template-seshat-feed.json` | `seshat-feed` for `logs-seshat.feed-*` |
+| `index-template-seshat-inventory.json` | `seshat-inventory` for `logs-seshat.inventory-*` |
 | `index-template-seshat-alert.json` | `seshat-alert` for `logs-seshat.alert-*` |
 | `index-template-seshat-device.json` | `seshat-device` for `logs-seshat.device-*` |
 | `index-template-seshat-passthrough.json` | `seshat-passthrough` for `logs-seshat.passthrough-*` (the original messages of inputs with passthrough on; `event.original` is searchable text) |
