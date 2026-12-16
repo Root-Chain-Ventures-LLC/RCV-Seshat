@@ -133,16 +133,21 @@ installation: no routes, no destination names (`destination=` is `403 out_of_sco
 statistics. Because an event can show raw log content, **every view of a single event is written to the
 audit log** as `inspect.event.view`, with the event id, dataset, input and, when a destination rendering
 was asked for, its name (never the content). **A search** (any of `text`, `host`, `source_ip`, `id`,
-`dataset`) is audited as `inspect.events.search` with who and the filters (not what was found), once a
+`dataset`, `device`, `action`, `severity`) is audited as `inspect.events.search` with who and the filters (not what was found), once a
 minute per caller and search; the plain list the page refreshes is not audited. A destination whose
 format numbers its records in a live stream (the edge upstream envelope) cannot be previewed
 (`422 not_renderable`), so looking never consumes a sequence number.
 
 ## API
 
-`GET /api/inspect/events` takes `input`, `dataset`, `source_ip`, `host`, `text`, `id`, `limit` (1 to
-500, default 100) and `cursor` (the `next_cursor` of the previous page). It returns `events` (newest
-first), `next_cursor`, `capacity`, `scanned`, `scan_truncated` and per-input `inputs` counters.
+`GET /api/inspect/events` takes `input`, `dataset`, `source_ip`, `host`, `text`, `id`, `device` (only
+events enriched to this device record, by its id), `action` (comma-separated `event.action` values, any of
+them, case ignored, at most 32), `severity` (only events with an `event.severity` code at most this, 0 to 7;
+an event without one does not match), `limit` (1 to 500, default 100) and `cursor` (the `next_cursor` of
+the previous page). It returns `events` (newest first; each with `device_id`, `action` and `severity` when
+the event has them), `next_cursor`, `capacity`, `scanned`, `scan_truncated` and per-input `inputs`
+counters. The device page's Events tab reads it with `device=`: the ring is all there is, so events
+older than what it holds are not kept.
 
 `GET /api/inspect/events/{id}` returns `original` (`present`, `encoding` `text` or `hex`, `value`,
 `bytes`, `truncated`, `redacted`, `source`), `enriched` (`format`, `content`, `document`), `provenance` (`level`,

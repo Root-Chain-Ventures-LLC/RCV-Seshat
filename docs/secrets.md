@@ -72,6 +72,13 @@ destination's `password` and `token`). Binding values to table, row and field ne
 re-sealed in one migration and is not done in this release; protect write access to the database
 (separate roles, no shared accounts) as the storage page describes.
 
+The sealed path and query of a URL (destinations, inventory connectors, event subscriptions, Device Tracker API
+sources) are the exception: each is bound to its object, its field and the address in front of it, so it does not open
+anywhere else. The rekey command seals them again for the same place. A setting saved through the API is always
+sealed from what was sent: a value that only looks sealed (copied from another row) is sealed as text and never opened.
+The signing secrets and webhook URLs of integration event subscriptions are not covered by the rekey command; set them
+again after a key change.
+
 ## File permissions
 
 The process runs with umask `077`. The SQLite database and its `-wal`/`-shm` files, the queue and spill

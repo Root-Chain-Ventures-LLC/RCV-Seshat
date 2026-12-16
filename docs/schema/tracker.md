@@ -628,7 +628,7 @@ without a site/tenant scope (see [Sender isolation](#sender-isolation)). Senders
 | `200` | Applied, or already applied (`duplicate: true`) | Advance the outbox to `applied_through` |
 | `400` | Malformed batch (bad JSON, `count` mismatch, unknown entity, bad key) | Do not retry; alert; the batch is quarantined on the sender |
 | `401` / `403` | Bad token / certificate, sender not allowed for this stream, or `out_of_scope`: a record names a site or tenant outside the token's scope (the body carries `rejected`, the number of offending records, and `first_seq`; nothing of the batch is applied) | Stop and alert |
-| `409` | `sequence_gap` (with `expected_seq`), `unsupported_contract`, or `key_conflict`: a legacy credential addressed an interval id held by a stream (nothing of the batch is applied) | Resume from `expected_seq`, or resync / upgrade; for `key_conflict` fix the sender's ids and alert |
+| `409` | `sequence_gap` (with `expected_seq`), `unsupported_contract`, `key_conflict`: a legacy credential addressed an interval id held by a stream (nothing of the batch is applied), or `tracker_present`: a Seshat server with the Device Tracker runs on the receiver's database (nothing of the batch is applied; the receiver needs its own database) | Resume from `expected_seq`, or resync / upgrade; for `key_conflict` fix the sender's ids and alert; for `tracker_present` stop and alert |
 | `413` | Batch too large | Halve the batch and retry |
 | `429` / `5xx` / network error | Receiver busy or down | Retry with the same `batch.id`/`Idempotency-Key` using exponential backoff; keep buffering to disk |
 

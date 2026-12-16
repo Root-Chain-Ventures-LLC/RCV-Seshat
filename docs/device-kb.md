@@ -150,7 +150,7 @@ to a save and the audit trail. The rule is the one of the destination URLs (docs
 * A path that literally contains `***` cannot be saved as typed; write it percent-encoded (`%2A%2A%2A`).
 * **A user name in the URL is not hidden**, only a password: `https://name@host/path` is shown as `https://name@host/***`. Do not put
   a token in the user-name position; use the auth header or the password position.
-* The stored form is unchanged: the path and query are written as typed (a query credential sealed as before).
+* **At rest** the path, query and fragment are sealed as a whole (AES-256-GCM with the secret key), bound to the object, the field and the address (scheme, user, host and port): a sealed path copied to another object, another field or behind another address does not open, and the object reports that its URL cannot be opened. A URL you send is never taken as sealed: a path that starts with `/~sealed~` is refused. Seshat writes the sealed form only once every node that shares the configuration reads it (see [ha.md](ha.md), "Rolling upgrade: sealed URL paths"); until then it writes the path as typed, and both forms are read. A URL stored before is sealed the next time it is saved after that (send the form you read back).
 
 Prefer the auth header over a token in the URL.
 

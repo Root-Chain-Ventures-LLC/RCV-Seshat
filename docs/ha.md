@@ -310,6 +310,17 @@ one-off close of the open rows on uplink ports therefore waits until every live 
 (a node whose heartbeat is older than five minutes does not count); until then it does nothing and tries again at the next pass. A SQLite node, or a
 cluster of one, is ready at once; each node of a cluster of SQLite peers runs the close for its own rows (the job's state is node-local and not replicated), and on a shared database one node runs it for all. Closing a port's rows because an operator set it to uplink does not wait: it is the operator's explicit decision.
 
+### Rolling upgrade: sealed URL paths
+
+The path and query of the URLs that carry a secret in their path (HTTP destinations, inventory connectors, event subscriptions,
+Device Tracker API sources) can be stored sealed. A node of an earlier release cannot open that form: it would send the request
+to the sealed text as a path (nothing secret leaves, but the request fails). So a save writes the sealed form only while every
+node that shares the configuration lists the `url_tail_sealed` feature: on a shared database every live node (a heartbeat in
+the last five minutes), and with SQLite peers every configured peer, each having answered. Until then a save writes the path as
+typed, as the earlier release does, and every node reads both forms. Nothing is rewritten at start: a URL is sealed by its next
+save after the last node was upgraded. A node of the earlier release that is started again later (after its heartbeat expired)
+cannot use the sealed rows; upgrade it, or save the objects again once it is gone. No migration.
+
 ### Rolling upgrade from 0.12.1: how a poll is stored
 
 A poll's MAC table is stored in batches (a few multi-row statements per few hundred MACs instead of several statements per MAC; the tracker store's

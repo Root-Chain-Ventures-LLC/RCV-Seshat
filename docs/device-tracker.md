@@ -130,8 +130,8 @@ LAG) or from the poll. An edge sends, with the result of each full poll, the nei
 membership of the ports (the same facts the server's own poller hands to the port classes; an empty list
 clears what was sent before), so a device polled on an edge is classed the same way as one the server
 polls; an edge of an earlier release sends nothing, and its port-channels stay as before. Rows already open on the port-channel when it becomes an uplink are
-not closed by the observation itself: they stop being confirmed and expire after `expire_after_hours`,
-or close at once if you set the port-channel's class to uplink (which closes the open rows of that port).
+closed once the verdict has held (see [Close of locations on ports the polls make an uplink](#close-of-locations-on-ports-the-polls-make-an-uplink)),
+or at once if you set the port-channel's class to uplink (which closes the open rows of that port).
 | **Access**, **unknown** (no interface table in the knowledge base), and every infrastructure port an operator did not set (a selector that leaves the port out, an access point or server neighbour, the interface type `other`) | Located as before. Those ports are not "behind" anything: dropping them would hide real devices. |
 
 **Weak** (a port-channel and nothing else): the MAC is located there only if it has no open location
@@ -322,8 +322,22 @@ an upgrade from a release that did not, the one-off runs once more** and closes 
 a known neighbour with an unrecognised role that bridges under `unknown_bridge_neighbour: uplink`). Ports whose class a person set by hand
 are judged by that class (an access port set by hand keeps its rows), and a second pass closes nothing. Every location it closes produces its usual `closed` event (and integration delivery), once, so a deployment with many addresses on newly recognised uplinks sees a burst of them after the upgrade. In a cluster of SQLite peers each node runs the job for its own rows (the state is not replicated); on a shared database one node runs it for all. **Changing the role lists or a site selector
 later does not run it again**: rows already open on a port that thereby becomes an uplink are no longer confirmed and expire after
-`expire_after_hours` (default 168); to close them at once set the port's class by hand. In the other direction, when an excluded role (or a removed
+`expire_after_hours` (default 168), unless the polls make the port an uplink on a neighbour (below); to close them at once set the port's class by hand. In the other direction, when an excluded role (or a removed
 mapping) turns an uplink into an access port, the addresses of the switch behind it are located on that port from the next poll that sees them there.
+
+### Close of locations on ports the polls make an uplink
+
+When the polls make a port an uplink (a switch or router neighbour on the port, or on a member of its port-channel, read through the
+role lists and the selector's `unknown_bridge_neighbour` as above), the tracker stops locating MACs there at once, and closes the port's
+open wired rows once the verdict has held: **3 full polls in a row over at least 2 hours**. A poll that finds the port anything else
+starts the count over, so a switch plugged into an access port for an hour, or a single partial poll, closes nothing. The close uses
+the rules of an override to uplink: the class is checked again when each row is closed, a row closes at its last confirmation (nothing
+is deleted), each close produces its usual `closed` event, and the counts are logged (no MACs). It is recorded in the audit log as
+`port_class.observed_uplink.close`, actor `system`, with the device, the interface, the reason and the rows closed. It is made once per
+verdict; a node that restarts counts again, and its close then finds nothing left to close. Access, unknown, weak and suggested-only
+ports, and ports whose class an operator set, are never touched by it. It runs in the background after the port classes took the poll
+(the server's own polls and an edge's), never on the intake path, for at most two devices at a time, and waits like the one-off while a
+node of an older release is in the cluster.
 
 ## Poll intervals
 
@@ -802,6 +816,8 @@ back to keep them, a full URL to replace them; a `***` anywhere else in the path
 another scheme, user, host or port than the stored one (enter the full URL). `last_error` and the log show a failed request's URL as
 `scheme://host:port/***`. A path that literally contains `***` is written percent-encoded (`%2A%2A%2A`); a user name in the URL is
 shown (only a password is hidden), so a token does not belong in the user-name position.
+At rest the path and query are sealed for the source (its id) once every node that shares the configuration reads the sealed
+form ([ha.md](ha.md)); until then they are stored as typed. A path that starts with `/~sealed~` is refused.
 
 The credential is sealed with the secret key and never returned (`secret_set` says whether one is stored). Leaving `secret`
 out of an update keeps it, with these exceptions: `"clear_secret": true` removes it, and an update that **re-points the source**
@@ -1087,6 +1103,79 @@ create roles, `tracker_portal_ro` (NOLOGIN, `USAGE` and `SELECT` on that schema 
 too; otherwise create it yourself with the statements in [`schema/tracker.md`](schema/tracker.md). On
 SQLite, which has no schemas, the same views exist as `tracker_public_<view>`.
 
+## MAC lookup: IP history and the most likely edge port
+
+On a flat layer 2 network one MAC is learned on dozens of trunk and inter-switch ports, so a list of every port it was seen on is
+noise. The MAC lookup answers two things for one MAC instead: its **IP history** and the **one switch port it is most likely plugged
+into**, with a confidence and the reason. It is read-only.
+
+- **API**: `GET /api/tracker/mac/{mac}` (any common notation: `aa:bb:cc:dd:ee:ff`, `aa-bb-…`, `aabb.ccdd.eeff`, `aabbccddeeff`) or
+  `GET /api/tracker/mac?ip=<address>` (the address is resolved to its MAC first: the first MAC the caller may see answers,
+  `resolved_from` and `other_macs` say what was resolved). Administrators, operators, viewers and API tokens holding `tracker.read`;
+  limited to the caller's site/tenant scope like the lookup (a MAC with nothing in scope answers 404). Every call is audited
+  (`tracker.mac_lookup`). Contract `seshat.tracker.mac` version 1.
+- **MCP**: the read tool `locate_mac` (MAC or IP), which never reads a device.
+- **UI**: Device Tracker, MAC lookup (`/tracker/mac`, linked from the Lookup tab; raw sightings collapsed by default). Not for the `user` role.
+
+**What it reads.** Everything the tracker already holds for the MAC: the location intervals from polled forwarding tables, traps and
+syslog sightings, the address intervals from polled ARP tables, DHCP sightings (with option 82 and the relay where the line carried
+them), the history (up to 1000 intervals; `history_truncated` says when there were more), the port classes, the open locations per
+port, and the inventory's cable trace (NetBox).
+
+**IP history.** One row per address and VRF: first and last seen over every interval of that address, whether it is current, the
+sources (`dhcp`, `poll-arp`, `trap`, `live-arp`, ...), the reporters (the router whose ARP table reported it, the DHCP relay, the
+gateway) and the lease end where a DHCP sighting carried one. Newest first. A caller whose role hides `history.l3` gets no rows.
+
+**The edge port.** Every port the MAC was seen on is judged; a **transit port is never chosen**:
+
+| Rule | A port is discarded when |
+|---|---|
+| Neighbour | the port classes saw an LLDP/CDP neighbour on it that makes it an uplink |
+| LAG | it is a port-channel or a member of one |
+| Port class | the classes drop what is learned there: an uplink on structural evidence (inventory role, selector bridge rule, override) or an infrastructure override |
+| Inventory cable | the inventory cables it to a switch, router or other network device (the cable trace of the best candidates, at most 8 per lookup) |
+| Suggested interconnect | the interconnect detection suggests it |
+| Many MACs / VLANs | it carries more than `mac_lookup.max_macs` MACs (default 16) or more than `mac_lookup.max_vlans` VLANs (default 4) in open locations |
+
+The ports that remain compete when their last sighting is within the stale window (`stale_after_seconds`) of the newest one; older
+ones are **superseded** (the MAC moved). Among the competitors, in order: the **CPE port class** (an access port by the site's
+access-port selector, a name or description match, rather than by default), **fewer MACs** on the port, the switch **furthest from
+the core** (fewest uplink ports by the port classes), then the **newest sighting**.
+
+Confidence: **high** when the winner is ahead on the port class or the MAC count, or alone; **medium** when only the distance from
+the core or recency decided, when several MACs share the winning port (a hub, an unmanaged switch or a CPE bridge behind it), when the
+switch's interface table is not known, or when the newest sighting is stale; **low** when nothing told two ports apart, or when every
+port was a transit port (then there is no answer and the summary says so: the edge port is on a switch that was not read). The
+answer carries the switch, port, VLANs, port description and trace, the one-line reason ("access port, 1 MAC, CPE port class, switch
+with 2 uplink ports; seen on 14 transit ports that were discarded"), the number of transit ports discarded and, when the confidence
+is not high, a **runner-up**. Every port with its verdict (`chosen`, `runner-up`, `candidate`, `superseded`, `discarded`) and reason
+is in `sightings[]`, collapsed by default in the UI.
+
+### On-demand reads
+
+A lookup can also ask the switches directly, so it does not need tracker polling on every switch: `?live=1`. It runs only when
+**both** the call asks and the tracker setting `mac_lookup.live` is on (Tracked devices, Settings, "Let the MAC lookup read switches and gateways on demand"; off by default; the thresholds and bounds below are set through `PUT /api/tracker/settings`), and only for a caller holding the tracker
+area (or a token holding `tracker.poll`, like Poll now); anyone else gets 403. `live_note` says why nothing ran when the setting is
+off.
+
+- **Forwarding table**: on the devices of the MAC's sites that a pack binding knows how to read (the devices that reported the MAC
+  before first), `dot1qTpFdbPort` for **that one MAC** in each VLAN it is known in (or in every VLAN the device lists, at most 64),
+  with GET requests of 16 objects, then `dot1dTpFdbPort` on a device without Q-BRIDGE, and the bridge port's interface. A device that
+  keeps one bridge instance per VLAN behind a community suffix is read in its default context only.
+- **ARP**: only when the store has no fresh address for the MAC, on its gateways (the devices whose ARP table reported it, and devices
+  whose role names a router, gateway, firewall, L3 or core device): `ipNetToPhysicalPhysAddress`, then `ipNetToMediaPhysAddress`, at
+  most 4096 rows each.
+
+Bounds: at most `mac_lookup.live_max_devices` devices per lookup (default 16, at most 64), four at a time, inside
+`mac_lookup.live_timeout_seconds` (default 10, at most 60), one read of a device per `mac_lookup.live_min_interval_seconds` (default
+30), and the device's shared SNMP request budget. Only devices the caller may see, and only devices **the server polls itself**: a
+device polled by an edge is listed as skipped. What was read is in `live[]` (device, read, status, requests, duration); what it found
+shows as the sources `live-fdb` and `live-arp`. Nothing it reads is stored. The reads use the same read-only session as every poll
+(GET and GETBULK only).
+
+**Not covered yet**: a DHCP server API source (Kea lease commands / Stork, Windows DHCP), an external log store for history older than
+the tracker's own, and on-demand reads through an edge.
+
 ## The read-only guarantee
 
 - A collector can only express SNMP GET, GETNEXT and GETBULK on the OIDs it names; the pack loader
@@ -1106,6 +1195,8 @@ SQLite, which has no schemas, the same views exist as `tracker_public_<view>`.
 - The on-demand [SNMP reads through an edge](edge.md#snmp-reads) run on the same read-only `Session` and the same
   credential helper, take the same never-poll and allowed-networks checks on the edge, and are covered by the same
   source scan (it reads their package too).
+- The on-demand reads of the [MAC lookup](#on-demand-reads) are GET and GETBULK requests through the same `Session` and the
+  same credential and target checks as a poll; they write nothing to the store.
 - CLI collectors are not implemented: where SNMP is not enough (for example some NX-OS tables), the
   binding says so and that data is simply not collected.
 - **What the guarantee covers.** It is about what Seshat itself sends to network devices: its collectors, its

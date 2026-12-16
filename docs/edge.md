@@ -932,12 +932,32 @@ has the `429` that a client's request **rate** gets, which carries `Retry-After`
 
 **The edge's count is not the server's.** The Edges page and `GET /api/edges` show two numbers: `relay_active`, the sessions the
 server holds open through the node that answered (kept in memory by each node), and `edge_relay` (`active`, `max_streams`,
-`refused_total`, `reported_at`), the sessions the edge itself counts as open and its limit, as of its newest heartbeat. The
+`refused_total`, `reported_at`, `sessions`, `reaped`, `handlers`, `handler_limit`, `orphaned`), the sessions the edge itself counts as open and its limit, as of its newest heartbeat. The
 second is the same whichever node answers: it travels in the heartbeat and is stored with the edge's other statistics, so it
 is at most one heartbeat interval old (30 seconds; 10 seconds for the members of an edge group) plus the 2 seconds a node
 keeps what it read; `reported_at` says which. An edge of an earlier release does not send it: the page says **not reported**
 (the field is absent), never 0. "The edge says 4 of 4 and the server says 0" is what an edge that holds sessions the server no
 longer knows of looks like; it refuses every request with `refusal_source: edge` while the server's count looks idle.
+`sessions` lists the slots behind the edge's count, oldest first (at most 16): the relay request id, what it is doing
+(`reserved`: the target is being checked, `dialing`, `attaching`: waiting for the server to attach both streams, `attached`) and
+its age in seconds (`age_secs`); `reaped` is how many slots the edge's reaper gave back since the edge started (see below). An
+edge of an earlier release lists none.
+
+**The reaper.** Every step of a relay request on the edge has a time limit, and as a safety net the edge also gives back any slot
+that has not attached within the dial limit, the attach limit (30 seconds) and 15 seconds, and the slot of an attached session
+25 seconds past its maximum duration (counted from when it attached), and stops what the request still waits on. It looks when a request asks for a slot and
+whenever the relay figures are read (every heartbeat, the status page, `/metrics`), so such a slot is free again at most one
+heartbeat interval after that bound. Each slot it gives back is logged ("relay slot given back by the reaper", with the request
+id, state and age) and counted in `seshat_edge_relay_reaped_total` and `seshat_edge_relay_closed_total{reason="reaped"}`; a
+reaped slot is a fault worth reporting.
+
+The edge also bounds the relay requests it handles at once (64, `handler_limit`; beyond it a request is refused as busy), and
+each request holds one of those handler places until it is done. When the reaper gives a slot back it gives back the request's
+handler place too, so a request stuck where it cannot be stopped holds neither. It still runs until it ends by itself:
+`orphaned` (and `seshat_edge_relay_orphaned`) counts such requests, and `handlers` the places in use. At most 64 stuck requests
+give their place back this way; one stuck beyond that keeps its place until it ends, so a fault that keeps going cannot make
+the edge run without end. `handlers` above `active`, or `orphaned` above 0 for long, is a fault worth reporting. An edge of an
+earlier release reports none of the three.
 
 **The warning.** The server compares the two counts. The edge is **ahead** when its heartbeat reports more open relay sessions
 than all server nodes together count for it: each node writes its own count into its row of the shared statistics (when the
@@ -957,7 +977,9 @@ rising and the `refusal_source` of the audit records. During a rolling upgrade a
 count: while such a node is live (it wrote its row in the last 90 seconds) the server cannot say how many sessions it holds
 and gives no warning. A node of the previous release that carries relay sessions of an edge without receiving that edge's
 heartbeats or stream writes no row at all and cannot be told apart from a node that is gone: if an upgrade takes longer than
-five minutes while relay sessions stay open on such a node, the warning can show until that node is upgraded. The edge is the less trusted side: its numbers are bounded, an edge that reports fewer sessions than it
+five minutes while relay sessions stay open on such a node, the warning can show until that node is upgraded. When the edge lists
+its slots the warning names up to four of them, oldest first ("The edge holds: <request id> (attaching, 95 min), …"): look the
+request ids up in the audit records and in the edge's log. The edge is the less trusted side: its numbers are bounded, an edge that reports fewer sessions than it
 holds cannot be detected, and one that reports more only produces a warning about itself. There is no alert rule for it
 built in: alert on the metric above, or on the warning in `GET /api/edges`.
 
@@ -1055,7 +1077,7 @@ If no node holds the edge's connection the client gets `edge_offline`.
 
 ### Metrics and status
 
-On the edge (`/metrics` and the status page): `seshat_edge_relay_enabled`, `_active`, `_sessions_total`,
+On the edge (`/metrics` and the status page): `seshat_edge_relay_enabled`, `_active`, `_sessions_total`, `_reaped_total`,
 `_refused_total{reason}`, `_bytes_total{direction="to_server|to_target"}`, `_closed_total{reason}`. On the
 server: `seshat_edge_relay_server_active`, `_sessions_total`, `_refused_total{reason}`, `_closed_total{outcome}`,
 `_bytes_total{direction}`, and `seshat_edge_relay_server_refusals_total{source,code}` (relay requests answered with a refusal, by
@@ -1542,12 +1564,24 @@ What this guarantees: the other nodes learn of a change at once, a view from bef
 accept an edge's result, and the server starts no poll on a read that began more than 3 seconds before the decision was asked for.
 The poll can start when that read ends, so what it rests on is at most 3 seconds plus the length of the read (at most 10 seconds)
 old; a decision asked before a change was known, and still waiting for its read, is answered by that read when it ends (the next
-round, and for a poll that is already running the check that follows it, cover that gap). What it does **not** guarantee: a node that
-missed the announcement (an older release in the middle of a rolling upgrade sends none, a message can be lost) and whose read is
-slow can still store a former owner's result for as long as it goes on with the view it has (at most five minutes), as before. The
-lookups that only show who polls a device (the pages, the lists), the configuration served to an edge, a poll-now or a port lookup
-that the server forwards to an edge, and the placement of devices in edge groups also use the cached view, which may be older; for
-a result the edge's own checks and the receiver's decision (above) apply.
+round, and for a poll that is already running the check that follows it, cover that gap).
+
+The same rule covers what the server asks of an edge and what it writes for a group: the configuration served to an edge (the
+devices it polls), a poll-now or a port poll after a trap that the server forwards to an edge, a knowledge base lookup forwarded to an
+edge, and the placement of devices in edge groups are all decided on a read that began at most 3 seconds before they were asked for.
+When there is none in time (the configuration waits up to 10 seconds for it): the edge keeps the configuration it runs and its
+lease (its heartbeat is answered with the configuration it runs, so a slow database never stops an edge's polling; a fetch of the
+configuration answers 503 and the edge asks again), an enrolment is served without devices (the first sync brings them), a poll-now answers
+`503 owner_state_unavailable` with `Retry-After`, a port poll is not forwarded (the next trap asks again), a lookup is asked again a
+few seconds later, and the placement leaves its pass for the next one. While reads are fast this costs no read more than before.
+
+**A missed announcement.** Every owner change a node makes (a setting, an edge deleted, a change of an edge group or of its members,
+a placement move) also writes a new owner-change version in the database. Every node compares it every 2 seconds (one read of one
+setting) and treats a new value as an announcement it did not get. So a node that missed the announcement and whose read of the
+owners is slow refuses a former owner's result within about 2 seconds of the change, instead of storing it for as long as it went
+on with its old view. What this does **not** cover: a change made by a node of an earlier release in the middle of a rolling upgrade
+writes no version (its announcement, when it arrives, and the 3-second bound for poll starts still apply), and a node that cannot
+read the version either goes on as before. The pages and lists that only show who polls a device use the cached view.
 
 **How long after an edge is cut off a hand-back still goes through without `"force": true`.** A device is moved away from
 an edge without force only while the edge counts as online. It counts as offline when the server has heard nothing from it for

@@ -18,6 +18,7 @@ The same `Key` sent twice to a channel is queued once. A missing or disabled cha
 | `discord` | webhook URL | Embed coloured by severity; `username` and `avatar_url` are left out unless set; its [fields, title emoji and thumbnails](#chat-message-fields-and-look) are set per channel |
 | `fluxer` | server URL, webhook id and token | Its own type with its own base-URL field (self-hosted). The URL is `<server><prefix>/webhooks/<id>/<token>` with prefix `/api/v1` by default (what a live Fluxer instance serves). Shares the Discord renderer, fields and thumbnails included. Fluxer rejects an empty `avatar_url`, so the field is omitted unless set |
 | `irc` | server, nick, target | TCP or TLS, server password, SASL PLAIN (TLS only), channel key, flood control |
+| `voice` | ARI URL, user, password, numbers | Pages incidents through your own Asterisk PBX: calls the numbers in rounds until the callee presses a key or enters a PIN to acknowledge the incident, with quiet hours. Only `firing` and `escalated` notifications of incidents at or above the lowest severity ring. See [Voice call notifications](notify-voice.md) |
 | `slack`, `teams`, `matrix`, `telegram`, `pagerduty`, `ntfy` | see `GET /api/alerting/channel-types` | PagerDuty uses Events API v2 with a stable dedup key (`alert-<id>`), so a `resolved` notification resolves the incident the `firing` one opened |
 
 
@@ -337,7 +338,7 @@ Validation errors are `400 validation_failed` with a `fields` object keyed by th
 
 ## In the console
 
-The Alerts page (Channels tab) generates each channel's form from `GET /api/alerting/channel-types`, so a new type needs no UI
+The Alert setup page (Channels tab) generates each channel's form from `GET /api/alerting/channel-types`, so a new type needs no UI
 code. Stored secrets are never shown; leaving a secret field empty keeps it. If you change where the channel sends (the address,
 the server, any other setting), the form asks for every kept secret again before it saves, matching what the API enforces. The *message look* section
 edits the field list (rows to add, remove, reorder, show beside the others or leave out when empty), the title emoji and the thumbnails; the form shows the

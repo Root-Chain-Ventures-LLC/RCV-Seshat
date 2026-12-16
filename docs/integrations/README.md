@@ -122,7 +122,8 @@ How it fits together:
    secret as a whole**: every read, the client's and the administrator's, shows `https://host:port/***`, and so do the failure
    text of a delivery and the log. Send the form you read back to keep the stored path and query, a full URL to replace them; a
    `***` anywhere else in the path or query is refused, and so is the shown form with another scheme, user, host or port than the stored
-   one. A client that does not change the URL leaves `url` out.
+   one. A client that does not change the URL leaves `url` out. At rest the path and query are sealed for the subscription (its client and name) once every node reads the
+   sealed form ([ha.md](../ha.md)); a rename seals it again for the new name, and a path that starts with `/~sealed~` is refused.
 2. **Scope.** The client's scope always applies and a filter can only narrow it. **A client with no scope receives
    nothing**, the same deny-all rule as the tracker capabilities.
 3. **Receive.** Seshat `POST`s batches of up to 100 events, signed with `X-Seshat-Signature: sha256=<hex>` (HMAC-SHA256 of
