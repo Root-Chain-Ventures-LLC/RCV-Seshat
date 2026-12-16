@@ -556,7 +556,8 @@ Times (`from`, `to`) are RFC 3339, unix seconds or milliseconds, `now`, or relat
 ### Top-N, latest
 
 `GET /api/metrics/top?path=interfaces/interface/state/counters/in-errors&by=avg&window=6h&n=10` ranks series by their latest value,
-their mean or their peak over the window; counters are ranked as rates. It scans at most 20 000 series (else 422). Rows carry the series, the
+their mean, their peak or their 95th percentile (`by=p95`, the nearest-rank percentile of the bucket means in the window) over the window;
+counters are ranked as rates. It scans at most 20 000 series (else 422). Rows carry the series, the
 ranking `value`, the newest value and its time.
 
 `GET /api/metrics/latest?device=...&path_prefix=system/` returns the newest sample of each matching series within `lookback` (default 30 min,

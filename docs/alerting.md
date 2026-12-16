@@ -152,7 +152,12 @@ ordinary alert of the rule (acknowledge it, close it, silence it, route it by po
 - **Which members count.** `port_class` keeps the members whose interface has one of the listed [port classes](#port-classes) (empty: all);
   an interface the inventory does not know, or of a device whose interface table was never read, is `unknown` and counts only if `unknown`
   is listed. `device_role` keeps the members of devices with one of the listed roles (without regard to case). Members the filters leave out
-  are counted (`seshat_alert_members_filtered_total`) and never reach the incident.
+  are counted (`seshat_alert_members_filtered_total`) and never reach the incident. Both filters apply to a member going down, never to
+  its return: a port that comes back up ends the member whatever its class or its device's role says now (a reclassified port, a device
+  whose role changed while its ports were down). The price is volume: every up of a port the filters leave out, on a device the rule's
+  source matches, is a member signal on the member queue that the leader drops at once (it holds no such member). In a storm that shares
+  the queue with real members; identical signals of one member within 5 s are coalesced, and a rule whose `source` matches only the
+  devices it is about keeps the extra signals away.
 - **Groups.** `group_by` lists one or two templates, finest first: the first is the group an incident is made for (a switch:
   `{device_id|source_ip}`), the second the group that contains it (its site: `{site}`). An incident whose group template names the site and
   no device is a **site** incident, any other a **switch** incident (`incident_kind`).
@@ -451,10 +456,10 @@ A rule that speaks of "access ports" needs to know which ports those are. Seshat
 
 | Class | What it is | How it is recognised (first match wins) |
 |---|---|---|
-| `uplink` | leads to another switch, router, firewall or controller | an operator's override; the inventory's interface role says uplink; an LLDP/CDP neighbour that is a switch, router, firewall or controller in the inventory (by the neighbour's role, read as [below](#neighbour-roles)); the port is a LAG or a member of one |
+| `uplink` | leads to another switch, router, firewall or controller | an operator's override; the inventory's interface role says uplink; an LLDP/CDP neighbour that is a switch, router, firewall or controller in the inventory (by the neighbour's role, read as [below](#neighbour-roles)), on the port or on an up member of its LAG; the selector's `interconnect` pattern; the spanning tree (the root port, or a port whose segment has another bridge as designated bridge: source `stp`); the port is a LAG or a member of one |
 | `infrastructure` | not a customer port | the inventory's role says infrastructure or management; a neighbour that is an access point, a server or another known infrastructure device; a virtual interface (loopback, VLAN, tunnel, management); a port the access-port selector leaves out |
-| `access` | a customer-facing port | none of the above, and selected by the access-port selector (everything, when none is set). A neighbour that advertises bridge or router capabilities but is not in the inventory, or is in it with a role that says nothing about a port, is a customer's switch or modem, so it does not make an uplink (`unknown_bridge_neighbour: uplink` in the selector says otherwise); the port's reason says so |
-| `unknown` | not enough is known | the device's interface table was never read |
+| `access` | a customer-facing port | the selector's `downstream` pattern (it ranks with `interconnect`, below a switch or router neighbour and above the spanning tree, an access point or server neighbour and a LAG alone); otherwise none of the above, and selected by the access-port selector (everything, when none is set), or left out by it while the selector says `unmatched: access`. A neighbour that advertises bridge or router capabilities but is not in the inventory, or is in it with a role that says nothing about a port, is a customer's switch or modem, so it does not make an uplink (`unknown_bridge_neighbour: uplink` in the selector says otherwise); the port's reason says so |
+| `unknown` | not enough is known | the device's interface table was never read; or a physical port the selector's lists leave out while it says `unmatched: unknown` |
 
 ### Neighbour roles
 
@@ -492,8 +497,24 @@ a port has several neighbours the strongest wins (an uplink beats infrastructure
   `exclude_alias_regex` are RE2 on the interface's alias (its description); `unknown_bridge_neighbour` (`access`, the default, or `uplink`) says what a neighbour that
   bridges but is not in the inventory makes of the port. A port is selected when it matches an include glob or the alias
   regex (or when neither is set) and no exclude. Use it where the inventory has no interface roles: names such as `ethernet1/1/*` minus the
-  uplinks, or the aliases the switch itself carries. The most specific selector that fits a device applies: site and role, then site, then
-  role, then the default.
+  uplinks, or the aliases the switch itself carries. The most specific selector that fits a device applies: the device's own (`"device"` in
+  the body instead of site and role; `DELETE /api/devices/{id}/port-classes/selector` removes it), then site and role, then site, then role,
+  then the default. Selectors do not merge: a device selector replaces the site selector for that device, so repeat in it whatever of the
+  site's lists the device still needs. A device selector's `id` is negative (a site or role selector's is positive), so
+  `DELETE /api/port-classes/selectors/{id}` removes exactly the rule it names.
+- **Two-way selection.** `interconnect` and `downstream` (each `{"name_regex": "...", "alias_regex": "..."}`, RE2 on the name and on the
+  alias, which is the description configured on the port) mark ports as uplinks or as access ports where detection cannot decide. They rank
+  below a switch or router neighbour (on the port or on a member of its LAG) and the inventory role, and above the spanning tree, an access
+  point or server neighbour and a LAG with no other evidence; a port matching both is an interconnect. `unmatched` says what a physical port
+  becomes that `include`/`exclude`/`alias_regex` leave out: `infrastructure` (the default, unchanged for existing selectors), `access` (it stays
+  downstream) or `unknown`. An interconnect by selector is an uplink on evidence: the tracker no longer locates MACs on it.
+- **Spanning tree.** The poller reads BRIDGE-MIB beside the forwarding table (standard collector `stp-ports`: `dot1dBaseBridgeAddress`,
+  `dot1dStpRootPort`, `dot1dStpPortTable`; read-only). The root port, and a blocking port whose segment has another bridge as designated
+  bridge (an alternate port), face another bridge: class uplink, source `stp`. A designated port of the device itself says nothing from
+  BRIDGE-MIB alone (it may face a host) and is not used. Only the instance the default context shows is read (the common spanning tree, or
+  VLAN 1 of a per-VLAN tree). A customer bridge that wins the segment would make an access port look like one: mark such ports `downstream`.
+  An edge sends the role with the port facts (`stp` on a port of the poll result's `ports`). The close of ports the polls made an uplink does not act
+  on it.
 - **Preview.** `POST /api/port-classes/preview` (`{"device": "Example Switch 3", "selector": {...}}`) says "this selector makes 44 of 52 ports
   access ports on Example Switch 3" before anything is saved (`matched` of `total`, `selector_matched` for what the selector alone selects,
   the counts of the other classes and example names). Without a selector it shows the one in force.
@@ -511,13 +532,21 @@ a port has several neighbours the strongest wins (an uplink beats infrastructure
 - **Where the facts come from.** The interface table (name, alias, type) is the knowledge base's: SNMP polling, or the inventory (NetBox
   interfaces now also bring the LAG an interface belongs to and its role). LLDP/CDP neighbours and LAGs are what the Device Tracker's poller
   saw on the last full poll of the device; the replica that polled stores them, so every replica classifies from the same facts
-  (`port_class_obs`). A device polled by an edge does not yet report neighbours to the server: its classes come from the interface table,
-  the inventory, the selector and overrides.
+  (`port_class_obs`). An edge sends the neighbours, LAG membership and spanning-tree role of the ports with each full poll. The poller
+  (on the server and on an edge) itself skips the forwarding entries of a port-channel an up member of which faces a switch or router the
+  inventory knows, so a trunk port-channel's MACs never leave the edge. A member neighbour that only advertises bridge or router (a
+  hypervisor or CPE on a bond) is left to the classes here, so a `downstream` selector or an override can still decide the port-channel.
 - **Cheap to ask.** The classes are derived and cached in memory per device (keyed by the device's record revision and a version that
   changes when a selector, an override or an observation does), so a rule asks for one with a map lookup on the evaluation worker, never on
   the event path. Replicas notice a change within seconds (migration 0328; a release that does not know port classes never reads these
   tables).
-- `GET /api/devices/{id}` lists each interface with `class`, `class_source`, `class_reason`, `class_override` and its neighbours;
+- **Suggested interconnects, evidence.** A suggestion carries its evidence in numbers (`suggested_evidence`: `shared` of `macs`, the peer's name,
+  on how many of its `ports`, the `peer_port` that sees the most) and in words: "shares 40 of 60 MACs with Example Switch 4, which sees them on
+  2 of its ports (most, 20, on ethernet1/1/10): the port carries transit traffic". The peer may be reached through switches that are not
+  polled, so it says the port carries transit traffic, not that the two ports are cabled. The MAC count is a hint shown beside the evidence; a
+  port is never suggested, and never classed, on its MAC count alone.
+- `GET /api/devices/{id}` lists each interface with `class`, `class_source`, `class_reason`, `class_override`, `class_selector` (the selector
+  in force for the device), `suggested` and `suggested_evidence`, `stp` and its neighbours; the device page shows them under each port's class;
   `GET /api/devices/{id}/port-classes` lists just the classes.
 
 ## Alert lifecycle
@@ -720,7 +749,7 @@ within its scope. Rules, silences, maintenance windows, policies and settings ar
 | `POST /alerts/{id}/ack`, `/unack`, `/close` | body `{"note": "..."}` |
 | `POST /alerts/bulk-ack` | acknowledge up to 200 alerts with one note (`ids`, `note`); one result per alert |
 | `GET /alerts/summary`, `/alerts/meta` | counts by severity and status; the vocabulary for building forms |
-| `GET /alerts/summary?range=&group_by=` | the network view of the alert console: with `range` (`24h`, `7d`, `30d`), `group_by` (`site`, `region`, `role`, `vendor`) or a filter (`site`, `region`, `role`, `vendor`, `severity`, `rule_id`, `ack`) the summary adds `overview`: open incidents (top-level) and the alerts they cover apart from standalone alerts, rollups per group (incidents touching it, alerts by severity, devices affected of devices total, the oldest open alert), the open count at each step by severity for alerts and incidents, new and resolved per step, the ten busiest rules, and the share of inventory devices with no open critical or major alert, overall, per site and over seven days. Same roles and site scope as `GET /alerts`; the region is a device's custom field `region` |
+| `GET /alerts/summary?range=&group_by=` | the network view of the alert console: with `range` (`24h`, `7d`, `30d`), `group_by` (`site`, `region`, `role`, `vendor`) or a filter (`site`, `region`, `role`, `vendor`, `severity`, `rule_id`, `ack`) the summary adds `overview`: open incidents (top-level) and the alerts they cover apart from standalone alerts, rollups per group (incidents touching it, alerts by severity, devices affected of devices total, the oldest open alert), the open count at each step by severity for alerts and incidents, new and resolved per step, the ten busiest rules, and the share of inventory devices with no open critical or major alert, overall, per site and over seven days. Same roles and site scope as `GET /alerts`; the region is a device's custom field `region`. `health=0` leaves the seven-day health trend out (only the range's resolved alerts are read). An overview is kept for 10 seconds per scope and query (an acknowledgement, close, silence or maintenance window made through the API drops it) |
 | `GET/POST /alerts/rules`, `GET/PUT/DELETE /alerts/rules/{id}` | rules (with open and total alert counts) |
 | `POST /alerts/rules/dry-run` | try a rule against recent events (scoped by dataset, site, device, window) or stored metric history; a correlation rule answers with the `incidents` it would have opened |
 | `POST /alerts/rules/suggest` | a correlation rule's history replayed with min_members 3 to 20 and baseline factors 2 to 10: incidents each would have opened |

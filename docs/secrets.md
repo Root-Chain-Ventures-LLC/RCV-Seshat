@@ -51,7 +51,8 @@ seshat secrets rekey --from-key-file old.key --to-key-file new.key --data-dir /d
 ```
 
 `--database-url` (or `SESHAT_DATABASE_URL`) selects PostgreSQL; without `--to-key-file` the new key is
-`SESHAT_SECRET_KEY`. The command finds every sealed value (settings, destinations, edges, SNMPv3 users),
+`SESHAT_SECRET_KEY`. The command finds every sealed value (settings, destinations, edges, SNMPv3 users, integration event
+subscriptions, alert notification channels),
 including the credentials embedded in URLs (a destination's `url`/`urls`, a connector's
 `url`/`url_template`/`seed_url`, a tracker API source's `base_url`), opens each with the old key under
 whichever purpose it was sealed for and seals it again under the new key. `--dry-run` reports what would
@@ -76,8 +77,20 @@ The sealed path and query of a URL (destinations, inventory connectors, event su
 sources) are the exception: each is bound to its object, its field and the address in front of it, so it does not open
 anywhere else. The rekey command seals them again for the same place. A setting saved through the API is always
 sealed from what was sent: a value that only looks sealed (copied from another row) is sealed as text and never opened.
-The signing secrets and webhook URLs of integration event subscriptions are not covered by the rekey command; set them
-again after a key change.
+The rekey command also covers the signing secrets and webhook URLs of integration event subscriptions and the secrets of
+alert notification channels (webhook tokens, the voice channel's ARI password and acknowledge PIN, and the like), in the same
+transaction as everything else.
+
+A sealed URL tail that no longer opens (the row was edited by hand, or the key was changed without the rekey command)
+does not block a repair: saving the destination or Device Tracker API source with the full URL replaces it, and the
+stored header and source secrets at the same address are kept. The shown form (`scheme://host:port/***`) is refused
+for such a row, because there is no stored path to keep. A full URL that masks only its password
+(`scheme://user:***@host/path`) keeps the stored password when it opens at that same address, and is refused otherwise.
+
+A value that looks sealed (`v1:...`) and was pasted into a header or query value through the API by a release before
+0.30 was stored as it was. It still opens as the secret it was copied from (same purpose), and the next save of that
+row seals the opened text under the row. Such a value can only come from someone who could already read the
+database; to clear it, save the affected field with its real value.
 
 ## File permissions
 

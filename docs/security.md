@@ -201,7 +201,14 @@ Four roles for accounts, highest first: **admin > operator > viewer > user**.
 | `admin` | Everything, including users, API tokens, the audit log, storage and connector settings | Everything |
 | `operator` | Every console page and endpoint that is not admin-only: dashboard, inputs, packs, devices, routes, destinations, cluster, edges, inbox, Device Tracker (including its settings, sources and lists) | The **areas** an administrator assigns ([Role areas](#role-areas)); by default alerting, port classes, the Device Tracker, devices and the inbox, plus inputs, routes, destinations, edges, connectors, packs, MIBs and the metric-store settings |
 | `viewer` | The same pages and endpoints as `operator`, for every site (a viewer account is not scoped), with secrets shown as names only (`secrets_set`), never values | **Nothing in the console.** Every state-changing request is `403 forbidden` (never an empty list), including the ones an operator may make. Like every account it can change its own password and end its own sessions |
+| `responder` | What a `viewer` sees (a route open to the viewer is open to it) | The areas of its own grant in the role permissions: by default only **alert response** (acknowledge with a note, unacknowledge, close, create, change and end silences); never rules, channels, policies, maintenance, alert settings or the pipeline unless an administrator ticks them |
+| `auditor` | What a `viewer` sees, plus the audit log (`GET /api/audit`) | Nothing in the console, as a viewer |
 | `user` | Device Lookup and the account page only, for the sites and tenants it has been given (none when it has none) | Its own password and sessions |
+
+`responder` and `auditor` are presets on top of `viewer`: local accounts only (a token keeps the four fixed roles, and
+single sign-on maps groups to the four fixed roles). An operator holding `alerting` also holds `alert-response`. Each console
+role opens on a landing page an administrator chooses (Settings > Users & roles > Landing pages; `PUT /api/settings/landing`):
+by default the dashboard, and the alert console for a responder.
 
 A `viewer` is for people who need to watch the system, not run it: a wall display, an auditor, a help desk. It differs
 from `operator` in three ways beyond the writes:

@@ -19,7 +19,8 @@ Seshat only reads. It sends echo requests and one SNMP `GET` per answering addre
             "roles": ["access"],
             "tags": [],
             "ip_ranges": false,
-            "monitor_tag": ""
+            "monitor_tag": "",
+            "exclude_tag": ""
           }
         }
 
@@ -40,6 +41,7 @@ The NetBox connector with the inventory import is the only source. Nautobot is n
 | `vrfs` | VRF route distinguishers. |
 | `ip_ranges` | Also import NetBox IP ranges (as `kind: range`). A range has neither a VLAN nor a site, so ranges are skipped while `vlans` or `sites` is set. |
 | `monitor_tag` | A NetBox tag (slug). A prefix that carries it and that nobody decided about is turned on by the import. Empty: no tag turns anything on. |
+| `exclude_tag` | A NetBox tag (slug), not the same as `monitor_tag`. A prefix or IP range that carries it is never swept, and its range is taken out of every prefix around it; an IP address record that carries it is never probed. Empty: no tag excludes anything. See [Skipped addresses](#which-prefixes-are-swept-and-which-addresses). |
 
 Empty lists mean no filter. A prefix that disappears from NetBox (or stops matching the filters) is marked gone, is not swept, and keeps its settings and results for seven days in case it comes back, then it is removed with its results.
 
@@ -51,13 +53,15 @@ The VRF of a prefix is matched to the VRF of the site's polling scope by name: a
 
 ## Which prefixes are swept, and which addresses
 
-A prefix that is refused stays in the list with a `refusal` that says why (`site_undecided`, `too_large`, `ipv6_too_large`, `too_fragmented`, `too_many_excludes`, `gone`, `invalid_prefix`, `nothing_to_sweep`).
+A prefix that is refused stays in the list with a `refusal` that says why (`site_undecided`, `too_large`, `ipv6_too_large`, `too_fragmented`, `too_many_excludes`, `excluded_by_tag`, `gone`, `invalid_prefix`, `nothing_to_sweep`).
 
 - **A site is needed.** The site decides who polls it (below). It is the NetBox site, or `site_override` when an operator sets one. A prefix with neither is refused with `site_undecided`.
 - **Leaf prefixes.** NetBox holds containers (a /16) and the prefixes under them. By default (`mode: leaf`) a container is not swept for its own range: the leaf prefixes under it are. Set `mode: range` on a container to sweep its whole range, children included (the addresses are probed once even if two prefixes cover them).
 - **Pieces and lists.** A job is sent to an edge as address blocks, skipped addresses and an exclude list, and an edge accepts at most 4,096 blocks, 8,192 skipped addresses and 256 exclude entries (the instance list and the prefix's own together) per prefix. A prefix that other, more specific monitored prefixes cut into more pieces than that is refused with `too_fragmented`, and one whose exclude lists come to more entries is refused with `too_many_excludes`; nothing is cut off silently. An edge is sent at most 2,000 prefixes: the lowest ids are sent, and `edge_jobs_dropped` of `GET /api/inventory/status` names each edge that is over and by how many (those prefixes are not swept until some are moved to another poller or turned off).
 - **Size.** At most 1,048,576 addresses per prefix. An IPv6 prefix is swept only when it is `SESHAT_INVENTORY_IPV6_MIN_LEN` (default 120) or longer: a /64 is never enumerated.
 - **Skipped addresses.** The network and broadcast addresses of an IPv4 prefix, and anything in `SESHAT_INVENTORY_EXCLUDE` or the prefix's own `exclude` list, are never probed.
+- **The NetBox exclude tag.** With `exclude_tag` set on the connector, a prefix or IP range that carries the tag is refused with `excluded_by_tag`, and so is a monitored prefix that lies inside one; a prefix around a tagged one gets the tagged range on its exclude list (it counts towards the 256 entries). An IP address record with the tag is skipped by the prefix that holds it (it counts towards the 8,192 skipped addresses), keeps no row in the inventory and makes no event; the prefix lists them in `tag_exclude`. The import reads the tags, so a tag set or taken off in NetBox applies after the next import. While the import is switched off, the tag the last import used still applies until a restart. Only imported prefixes and ranges are seen: a tagged prefix that the import filters leave out (another VLAN, role or site) is never read, so its range is not taken out of a monitored container around it; put such a range on the container's `exclude` list, or tag its IP address records.
+- **No rows for what is left out.** An address inside a prefix's exclude list (its own, the instance's, or a tagged prefix's range) or tagged by NetBox has no row in the inventory, even when NetBox has a record for it, and makes no event. A node removes the rows of tagged addresses on its first plan after a start too.
 
 ## The probe
 
@@ -133,7 +137,9 @@ All routes belong to the Device Tracker area: reading needs the area's read acce
 | `GET /api/inventory/addresses` | The addresses of all prefixes. Filters: `prefix_id`, `class`, `answered` (`false` means probed and silent), `probed`, `q` (address, name or NetBox device), `limit`, `offset`. |
 | `POST /api/inventory/sync` | Ask for an import from NetBox now (202). 409 `disabled` when the inventory is off, 409 `no_source` when the NetBox import is not on. |
 
-The address listings take `format=csv` for a spreadsheet: one row per address with `address`, `prefix_id`, `class`, `class_since`, `answered`, `last_probed`, `last_answered`, `rtt_ms`, `silent_sweeps`, `sys_name`, `sys_object_id`, `netbox_status`, `netbox_device`, `netbox_dns_name` and `probed_by`, at most 500,000 rows. A cell that a spreadsheet would run as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) is written with a leading apostrophe, because names in it come from devices on the network.
+Each address in a listing carries `mac` when the Device Tracker's ARP/ND data has a MAC holding the address now (the open entry confirmed last, in the prefix's VRF; the default VRF for a prefix without one). It is read when the list is asked for and not stored with the inventory; the classes do not use it.
+
+The address listings take `format=csv` for a spreadsheet: one row per address with `address`, `prefix_id`, `class`, `class_since`, `answered`, `last_probed`, `last_answered`, `rtt_ms`, `silent_sweeps`, `sys_name`, `sys_object_id`, `netbox_status`, `netbox_device`, `netbox_dns_name`, `probed_by` and `mac`, at most 500,000 rows. A cell that a spreadsheet would run as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) is written with a leading apostrophe, because names in it come from devices on the network.
 
 The MCP server has read tools for the same data (`list_inventory_prefixes`, `list_inventory_addresses`, `get_inventory_summary`) for administrators and operators. MCP has no write tools, so turning monitoring on is an API or web action only.
 

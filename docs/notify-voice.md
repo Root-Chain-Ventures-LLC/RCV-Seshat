@@ -31,6 +31,11 @@ WebSocket.
 Right after the originate Seshat subscribes its application to the new channel, so a busy line, no answer or a hang-up before the
 dialplan hands the call over is seen as such.
 
+The result is taken only from the channel Seshat originated (for a `Local/` dial string, also from its second leg, which Seshat
+names in the originate as `otherChannelId`): a call's token that arrives on any other channel is ignored and that channel is hung
+up. A right key on a node that cannot record the acknowledgement is recorded as `ack_unrecorded`: nothing is acknowledged, no
+confirmation is played, and a page goes on to the next call.
+
 The WebSocket is opened when the first call is placed, reconnected with a growing wait (one second, doubling to 30 seconds) if it
 drops while a call is in flight, and closed when the channel has had no call for two minutes. The wait only starts again from one
 second after a connection that stayed up for 30 seconds, so a PBX that accepts the WebSocket and closes it at once is not redialled
@@ -72,8 +77,12 @@ cap waits for a running call to end.
 notifications carries the paging on. A call is recorded before the PBX is asked to place it, and only one node can record the next
 call of a page, so no number is called twice for one attempt. If the node that placed a call goes away before its outcome arrives,
 the call is recorded as `lost` once its ring time plus about four minutes has passed, and the page goes on with the next number.
-When Seshat cannot reach the PBX at all (the event stream does not open), nothing rings: the call is recorded as `not_placed` and the
-same number is tried again every 30 seconds, without using up a round.
+When Seshat cannot reach the PBX at all (the event stream does not open) or the PBX answers the call request with HTTP 500 or 503,
+nothing rings: the call is recorded as `not_placed` and the same number is tried again every 30 seconds, without using up a round.
+After three such results in a row the next one is recorded `failed` and the page goes on with the next number. A 502 or 504 (which a
+proxy in front of the PBX can send after the call was placed) is a failed call.
+A page whose round is already past **Rounds** (the setting was lowered while it ran) ends at its next step. A key press whose
+acknowledgement could not be recorded is `ack_unrecorded`, and the page goes on with the next number.
 
 **Call history.** `GET /api/alerting/channels/{id}/calls` lists the channel's recent calls (time, recipient label, the last two digits
 of the number, outcome, incident) and pages (round, state and why each ended). It needs the same access as reading the channel.

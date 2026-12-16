@@ -274,15 +274,18 @@ An access port, a hub, a dual-homed (MLAG) host or a VM that moved shows its MAC
 of switches in one layer 2 domain is not limited; a port holding more than 50 000 MACs is sampled
 (the same MACs on every port). A suggestion
 can still be wrong (a mass evacuation of VMs to two hosts of another switch, clients roaming to two
-access points, a loop cable show the same spread), which is why nothing acts on it by itself.
+access points, a loop cable show the same spread), which is why nothing acts on it by itself. The other switch may be reached through switches that are not polled (two switches off one
+unpolled aggregation pair), so the evidence says the port carries transit traffic, never that the two ports are cabled together. The number
+of MACs on a port is shown as a hint beside the evidence and never suggests a port by itself.
 
 Limits, stated plainly: **a trunk is suggested only when the other polled switch sees its MACs on at least two of its non-uplink
 ports**; if it sees them on one access port (even with far-side MACs on its own trunk), nothing is suggested and a port-channel stays weak.
 A physical (non-LAG) trunk of the other switch with no LLDP/CDP evidence and no inventory role is not an uplink to the classes, so it
 still counts on that side.
 
-Where to see them: `GET /api/devices/{id}/port-classes` (a `suggested` field on the port, with the evidence: "its MACs are seen on
-42 ports of Example Switch 2 (310 MACs)", class unchanged), the console's port classes, and `/api/tracker/status`
+Where to see them: `GET /api/devices/{id}/port-classes` (a `suggested` field on the port, with the evidence: "shares 310 of 340 MACs with
+Example Switch 2, which sees them on 42 of its ports (most, 120, on ethernet1/1/49): the port carries transit traffic", class unchanged, and
+`suggested_evidence` with the same numbers), the device page under each port's class, the console's port classes, and `/api/tracker/status`
 (`suggested_interconnects`, not shown to a caller limited to some sites or tenants).
 
 What the operator does:
@@ -333,7 +336,9 @@ open wired rows once the verdict has held: **3 full polls in a row over at least
 starts the count over, so a switch plugged into an access port for an hour, or a single partial poll, closes nothing. The close uses
 the rules of an override to uplink: the class is checked again when each row is closed, a row closes at its last confirmation (nothing
 is deleted), each close produces its usual `closed` event, and the counts are logged (no MACs). It is recorded in the audit log as
-`port_class.observed_uplink.close`, actor `system`, with the device, the interface, the reason and the rows closed. It is made once per
+`port_class.observed_uplink.close`, actor `system`, with the device, the interface, the reason and the rows closed. A close that
+fails part way (a lock timeout on a later batch) still records the rows the earlier batches closed, with `partial: true`, and the next
+poll closes and records the rest; on a shared database two nodes may each record a part of one port's rows. It is made once per
 verdict; a node that restarts counts again, and its close then finds nothing left to close. Access, unknown, weak and suggested-only
 ports, and ports whose class an operator set, are never touched by it. It runs in the background after the port classes took the poll
 (the server's own polls and an edge's), never on the intake path, for at most two devices at a time, and waits like the one-off while a
@@ -1135,7 +1140,7 @@ gateway) and the lease end where a DHCP sighting carried one. Newest first. A ca
 | Port class | the classes drop what is learned there: an uplink on structural evidence (inventory role, selector bridge rule, override) or an infrastructure override |
 | Inventory cable | the inventory cables it to a switch, router or other network device (the cable trace of the best candidates, at most 8 per lookup) |
 | Suggested interconnect | the interconnect detection suggests it |
-| Many MACs / VLANs | it carries more than `mac_lookup.max_macs` MACs (default 16) or more than `mac_lookup.max_vlans` VLANs (default 4) in open locations |
+| Many MACs / VLANs | it carries more than `mac_lookup.max_macs` MACs (default 16) or more than `mac_lookup.max_vlans` VLANs (default 4) in open locations (for a port with none, the count of an on-demand read) |
 
 The ports that remain compete when their last sighting is within the stale window (`stale_after_seconds`) of the newest one; older
 ones are **superseded** (the MAC moved). Among the competitors, in order: the **CPE port class** (an access port by the site's
@@ -1154,27 +1159,69 @@ is in `sightings[]`, collapsed by default in the UI.
 ### On-demand reads
 
 A lookup can also ask the switches directly, so it does not need tracker polling on every switch: `?live=1`. It runs only when
-**both** the call asks and the tracker setting `mac_lookup.live` is on (Tracked devices, Settings, "Let the MAC lookup read switches and gateways on demand"; off by default; the thresholds and bounds below are set through `PUT /api/tracker/settings`), and only for a caller holding the tracker
+**both** the call asks and the tracker setting `mac_lookup.live` is on (Tracked devices, Settings, "Let the MAC lookup read switches and gateways on demand"; off by default; the thresholds and bounds below are in the same place, under MAC lookup, and in `PUT /api/tracker/settings`), and only for a caller holding the tracker
 area (or a token holding `tracker.poll`, like Poll now); anyone else gets 403. `live_note` says why nothing ran when the setting is
 off.
 
 - **Forwarding table**: on the devices of the MAC's sites that a pack binding knows how to read (the devices that reported the MAC
   before first), `dot1qTpFdbPort` for **that one MAC** in each VLAN it is known in (or in every VLAN the device lists, at most 64),
   with GET requests of 16 objects, then `dot1dTpFdbPort` on a device without Q-BRIDGE, and the bridge port's interface. A device that
-  keeps one bridge instance per VLAN behind a community suffix is read in its default context only.
+  keeps one bridge instance per VLAN behind a community suffix is read in its default context, unless
+  `mac_lookup.live_vlan_contexts` is on (off by default): when the default context has no answer, the read opens the per-VLAN
+  contexts (`community@vlan` on v1/v2c, the context `vlan-<id>` on v3) of the VLANs the MAC is known in, or else the VLANs
+  CISCO-VTP-MIB lists, at most 8, each one more session. The read also counts the MACs the switch has on the port it found (in that
+  VLAN, stopping above `max_macs`), so a port the store holds no open locations on still gets its MAC count and the transit rule (a port the store already counts is
+  not walked). The per-VLAN contexts follow the device's binding: its context mode and its `v3_context_template` (default `vlan-${vlan}`).
 - **ARP**: only when the store has no fresh address for the MAC, on its gateways (the devices whose ARP table reported it, and devices
   whose role names a router, gateway, firewall, L3 or core device): `ipNetToPhysicalPhysAddress`, then `ipNetToMediaPhysAddress`, at
   most 4096 rows each.
 
-Bounds: at most `mac_lookup.live_max_devices` devices per lookup (default 16, at most 64), four at a time, inside
-`mac_lookup.live_timeout_seconds` (default 10, at most 60), one read of a device per `mac_lookup.live_min_interval_seconds` (default
-30), and the device's shared SNMP request budget. Only devices the caller may see, and only devices **the server polls itself**: a
-device polled by an edge is listed as skipped. What was read is in `live[]` (device, read, status, requests, duration); what it found
-shows as the sources `live-fdb` and `live-arp`. Nothing it reads is stored. The reads use the same read-only session as every poll
-(GET and GETBULK only).
+Bounds: at most `mac_lookup.live_max_devices` devices per lookup (default 16, at most 64), inside
+`mac_lookup.live_timeout_seconds` (default 10, at most 60; a request in flight ends at that deadline, it does not run on for its own
+timeout times its retries), one read of a device per `mac_lookup.live_min_interval_seconds` (default 30; kept per device, so the
+forwarding-table and ARP reads of one device in one lookup count once, and a read that never started because the lookup's time ran
+out does not hold the device), and the device's shared SNMP request budget. Sessions are bounded across lookups: at most
+`mac_lookup.live_max_sessions` open on one node at once (default 16, at most 256) and 4 per caller, so ten concurrent lookups do not
+open forty sessions; a read that waits for a session past the lookup's time is listed as skipped. Only devices the caller may see and a
+pack binding can read (a device no binding reads is not listed at all). A device **an edge polls** is listed as skipped, unless
+`mac_lookup.live_edges` is on (below); a device whose poller cannot be resolved is not read (skipped, never read from the server by
+default). What was read is in `live[]` (device, read, status, requests, duration); what it found shows as the sources `live-fdb` and
+`live-arp`. Nothing it reads is stored. The reads use the same read-only session as every poll (GET and GETBULK only).
 
-**Not covered yet**: a DHCP server API source (Kea lease commands / Stork, Windows DHCP), an external log store for history older than
-the tracker's own, and on-demand reads through an edge.
+What a live read costs and does not do:
+
+- **The device's budget.** A forwarding-table read is a VLAN table walk (up to 4096 rows), one GET per 16 VLANs and a few GETs for the
+  port; the MAC count is one more walk of the port's VLAN (up to 4096 rows). Against the default budget of 50 requests a second per
+  device that is up to about a third of a second of the device's budget per read, shared with its scheduled polls.
+- **It finds a MAC, it does not discover one.** A lookup reads the devices of the sites the MAC already has evidence in (a location,
+  an address or an identity in scope). A MAC with no stored evidence at all has no site, so nothing is read and the answer is 404.
+
+**Through an edge** (`mac_lookup.live_edges`, off by default): a device an edge polls is read through that edge's
+[SNMP reads](edge.md#snmp-reads), with the site's own profile, as **one** read request per device and read (the edge's spacing outside a
+window is one request per client and device per 60 seconds; the lookup counts as one client). The edge must have its SNMP reads on and
+allow the device (its allow-list, its ceiling or the profile's networks); otherwise the read is listed with the edge's refusal. One
+request means: the forwarding table is asked for the MAC in the VLANs it is known in plus `dot1dTpFdbPort`, with the bridge port table
+and `ifName` walked in the same request (no VLAN discovery, no per-VLAN contexts and no MAC count through an edge); the ARP read walks
+both ARP tables. Nothing changes on the edge.
+
+### External sources
+
+Two read-only sources outside the tracker, both off until the operator configures them in the environment of the server nodes (not in
+the UI: their addresses and credentials are deployment facts), each bounded to 5 seconds per lookup and asked in parallel, at most 4 calls in flight per node, and an answer for one MAC reused for
+30 seconds:
+
+| Source | Variables | What it adds |
+|---|---|---|
+| Kea DHCP server (Control Agent with the `lease_cmds` hook) | `SESHAT_MACLOOKUP_KEA_URL`, `_NAME` (default `kea`), `_SITE`, `_USER`, `_PASSWORD` or `_PASSWORD_FILE` | its leases of the MAC (`lease4-get-by-hw-address`, then `lease6-get-by-hw-address` where the server has it) as `ip_history` rows of source `dhcp`, reporter `dhcp server <name>`, with the lease end |
+| OpenSearch or Elasticsearch log store | `SESHAT_MACLOOKUP_LOGSTORE_URL`, `_INDEX` (index pattern), `_NAME`, `_SITE`, `_USER`, `_PASSWORD` or `_PASSWORD_FILE`, `_TIME_FIELD` (default `@timestamp`), `_MESSAGE_FIELD` (default `message`), `_MAX_DAYS` (default 90), `_MAX_HITS` (default 50, at most 500) | one `_search` for records whose message names the MAC in any common notation, newest first, as `log_history[]` (time, index, message cut to 1 KiB): history older than the tracker's own |
+
+A source's results are shown only to a caller that may read its `_SITE`; a source without a site only to callers that are not limited
+to some sites or tenants, and a limited caller's lookup does not ask it. A MAC only a source knows is still found. A source that fails is
+named in `source_notes` and the lookup answers with the rest. A role that hides the IP history (`history.l3`) gets no `log_history` either. Nothing a source returns is stored. A bad variable is logged at start and
+the source is left out. The MCP tool `locate_mac` (the same route, never with on-demand reads) gets them too.
+
+**Windows DHCP** is not a source: it has no read-only HTTP API (its leases are read through PowerShell or WMI on the server). Forward its
+DHCP audit log or events to Seshat's syslog listener instead (DHCP sightings), or reach it through an integration that exports leases.
 
 ## The read-only guarantee
 
@@ -1305,7 +1352,8 @@ It opens exactly these routes, within its site/tenant scope:
 | `POST /api/tracker/devices/{id}/poll` | poll now: a read-only SNMP poll (no SET, no change on the device); for a device an edge owns, done by the edge, with the same answer plus `owner` and `results_stored` |
 
 Every other route answers **403 `forbidden`** (never an empty list), including `PUT /api/tracker/devices/{id}`,
-settings, watch and approved lists, the account routes, `/metrics` and the OpenAPI document.
+settings, watch and approved lists, the device page's endpoints tab (`GET /api/tracker/devices/{id}/endpoints`: its rows carry
+watch-list and approved-list marks), the account routes, `/metrics` and the OpenAPI document.
 Poll-now goes through the scheduler the UI's "Poll now" button uses: one poll of a device at a time (a second
 request while one runs gets a report saying so), the shared limit on concurrent polls, and the polling target
 policy and credential profiles of the site. For API tokens (this role and any other) it is limited further: a
