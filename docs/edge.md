@@ -1016,8 +1016,11 @@ show the effective policy, what the server pushed and whether a ceiling is set.
   inside the stream to know whether a `read` session writes. The only network-level control it has is the
   port in the allow-list.
 - **Seshat's own read-only guarantee is unchanged** (Device Tracker, "The read-only guarantee"). It covers
-  what Seshat itself sends to devices. A relayed session is a separate capability: Seshat originates no
-  protocol traffic through it and cannot restrict what the client does inside it.
+  what Seshat itself sends to devices. A relayed session is a separate capability: Seshat cannot restrict what
+  a client does inside it. The only traffic Seshat itself sends through a relay is that of the MAC lookup's
+  external sources an operator configured with an edge ([Device Tracker, "Through an edge"](device-tracker.md#through-an-edge)):
+  read-only HTTP requests (Kea lease gets, a Stork sign-in and lease search, a log-store search), sessions of intent
+  `read`, audited with caller `system:mac-lookup`.
 - The server and the edge see ciphertext when the client uses TLS or SSH, and plain bytes when it does not.
 
 ### Threats and what limits them

@@ -1206,19 +1206,60 @@ both ARP tables. Nothing changes on the edge.
 
 ### External sources
 
-Two read-only sources outside the tracker, both off until the operator configures them in the environment of the server nodes (not in
+Three read-only sources outside the tracker, all off until the operator configures them in the environment of the server nodes (not in
 the UI: their addresses and credentials are deployment facts), each bounded to 5 seconds per lookup and asked in parallel, at most 4 calls in flight per node, and an answer for one MAC reused for
 30 seconds:
 
 | Source | Variables | What it adds |
 |---|---|---|
 | Kea DHCP server (Control Agent with the `lease_cmds` hook) | `SESHAT_MACLOOKUP_KEA_URL`, `_NAME` (default `kea`), `_SITE`, `_USER`, `_PASSWORD` or `_PASSWORD_FILE` | its leases of the MAC (`lease4-get-by-hw-address`, then `lease6-get-by-hw-address` where the server has it) as `ip_history` rows of source `dhcp`, reporter `dhcp server <name>`, with the lease end |
+| ISC Stork server (2.x), which asks the Kea servers it monitors | `SESHAT_MACLOOKUP_STORK_URL`, `_USER`, `_PASSWORD` or `_PASSWORD_FILE` (both required), `_NAME` (default `stork`), `_SITE` | its lease search (`GET /api/leases?text=<mac>`, after signing in with `POST /api/sessions`); a lookup that started from an address (`?ip=`) searches that address too. The current leases the MAC holds (not declined or expired-reclaimed ones; a DHCPv6 lease Kea stored without a hardware address is not shown, since nothing ties it to the MAC) become `ip_history` rows of source `dhcp`, reporter `stork <name> / <Kea server>` (the daemon label Stork gives), with the lease end. A Kea server Stork could not ask is named in `source_notes` beside the leases of the others |
 | OpenSearch or Elasticsearch log store | `SESHAT_MACLOOKUP_LOGSTORE_URL`, `_INDEX` (index pattern), `_NAME`, `_SITE`, `_USER`, `_PASSWORD` or `_PASSWORD_FILE`, `_TIME_FIELD` (default `@timestamp`), `_MESSAGE_FIELD` (default `message`), `_MAX_DAYS` (default 90), `_MAX_HITS` (default 50, at most 500) | one `_search` for records whose message names the MAC in any common notation, newest first, as `log_history[]` (time, index, message cut to 1 KiB): history older than the tracker's own |
 
 A source's results are shown only to a caller that may read its `_SITE`; a source without a site only to callers that are not limited
 to some sites or tenants, and a limited caller's lookup does not ask it. A MAC only a source knows is still found. A source that fails is
-named in `source_notes` and the lookup answers with the rest. A role that hides the IP history (`history.l3`) gets no `log_history` either. Nothing a source returns is stored. A bad variable is logged at start and
-the source is left out. The MCP tool `locate_mac` (the same route, never with on-demand reads) gets them too.
+named in `source_notes` and the lookup answers with the rest. A role that hides the IP history (`history.l3`) gets no `log_history` either. Nothing a source returns is stored. A bad variable of any source is logged at start and
+**no** external source is used until it is fixed (the lookup runs on the tracker's own evidence). The MCP tool `locate_mac` (the same route, never with on-demand reads) gets them too.
+
+**Stork** answers only a signed-in user: give the source a read-only Stork user of the internal authentication method (Stork's
+"read-only" group is enough; the source only signs in and searches). The session cookie is kept in memory and reused while Stork
+accepts it; a 401 signs in again, once (or uses the session another lookup made meanwhile). A 403 means the user may not search
+leases and is named in `source_notes` without signing in again. Nothing is written to Stork or to the Kea servers.
+
+#### Through an edge
+
+Each source takes `_EDGE` (an edge id) or `_EDGE_GROUP` (an edge group id; one, not both), for example `SESHAT_MACLOOKUP_KEA_EDGE`,
+`SESHAT_MACLOOKUP_STORK_EDGE_GROUP`, `SESHAT_MACLOOKUP_LOGSTORE_EDGE`. With it the source reaches its target **only** through that
+edge's [relay](edge.md#relay): every connection of the source is a relay session of intent `read` to the URL's `host:port` (the
+default port of the scheme when the URL has none), opened in the server's edge service as `POST /api/edges/{id}/relay` opens one,
+and TLS runs on top of it with the certificate checked against the URL's host name. The server never connects to the target itself:
+on a node without the edge service, or before it is up, the source fails with `relay_unavailable`. It needs no edge upgrade (any edge
+of 0.30.0 or later). The audit log gets the records an API client's session gets, with actor `system` and caller
+`system:mac-lookup`: `edge.relay` refused (code, class, `refusal_source`, the edge's message, the group member that answered), or a
+start and an end record (bytes both ways, outcome; `group` and `members_tried` for a group), and `edge.relay.report` when the edge
+sends its end notice.
+
+**Who causes these sessions.** The sessions go through the same mode, allow-list, edge check, `max_streams` and HA path as an API
+client's, but not through an API client's edge or group scope or its concurrent-session cap: the operator who set the variables
+chose the edge and the target. Any caller allowed a MAC lookup that may see the source's `_SITE` (or, for a source without a site,
+any caller not limited to some sites) makes the server open read sessions to that one target, at most 4 calls in flight per node and
+none for a MAC answered in the last 30 seconds. Set `_SITE` to limit who can.
+
+What the edge has to allow:
+
+- the relay on, in mode `read` or `read+write`, with `max_streams` room for these sessions (a lookup opens one or two per source,
+  kept at most 10 seconds idle);
+- an allow-list entry for the URL's host and port **written the way the URL names it**. A URL that names a host
+  (`https://dhcp.example.com:8000/`) needs a name-pinned entry, `dhcp.example.com@192.0.2.0/28:8000`; a URL with an address needs
+  `192.0.2.10:8000` or a network that covers it;
+- when the edge has an [edge-local ceiling](edge.md#the-edge-local-ceiling), the same name in the ceiling: a ceiling entry pinned to a
+  name only keeps a pushed entry pinned to that same name, so a ceiling of `dhcp.example.com@192.0.2.0/28:8000` does not keep a
+  pushed `192.0.2.10:8000` (or the reverse) and the relay answers `target_not_allowed`.
+
+A refused session is named in `source_notes` with the relay's code as the edge service gave it, for example
+`dhcp server kea: edge relay refused: target_not_allowed: ...`, `edge_offline` (no node holds the edge's control connection),
+`limit_exceeded` (the edge's `max_streams`), `relay_disabled` or `dial_failed`; the lookup answers from its other sources. The same
+bounds apply as without an edge (5 seconds per source and lookup, at most 4 calls in flight per node, 30 seconds of reuse).
 
 **Windows DHCP** is not a source: it has no read-only HTTP API (its leases are read through PowerShell or WMI on the server). Forward its
 DHCP audit log or events to Seshat's syslog listener instead (DHCP sightings), or reach it through an integration that exports leases.
