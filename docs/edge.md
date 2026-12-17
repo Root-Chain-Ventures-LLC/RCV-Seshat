@@ -1835,6 +1835,14 @@ previous poller's.
 
 An edge that reports the sweep capability in its heartbeat (`sweep_support`; shown on its view as `sweep_support`) can sweep the prefixes of the IP inventory whose site it polls ([IP inventory](ip-inventory.md)). The server lists the prefix jobs in the polling configuration (up to 2,000), the edge probes the addresses on their schedule and sends the raw results to the server in batches of at most 500 (poll records of the kind `sweep`). The classes, the history and the events are worked out on the server. A job needs the edge's lease (and, for an edge group, the group's lease); a job whose hand-over hold has not passed is not started. An edge without the capability is never given a job: a prefix assigned to it is shown with the sweeper `none` rather than swept from the server.
 
+A probe whose echo the edge host cannot send (a host firewall that refuses the output on an interface, no ICMP socket, or any other send error; a network or host the edge has no route to counts as a lost echo, as for the reachability probes) is not dropped: it goes to the server as a result without evidence that carries the error, and the server counts it on the prefix (`probe_errors`, `last_error`, `last_error_at`, `last_error_by`) and warns on the prefix (`probe_errors`) without calling the address silent. Where to see the edge's sweep:
+
+- **The edge's status page** (`GET /api/status` on the edge, `poll.sweep`): the jobs, the probes (`answered`, `silent`), `probe_errors` with `last_probe_error` and its time, `refused` by safety rule, `fenced` (no lease), `dropped`, `backlog_drops`, `send_failures` (batches the upstream refused) and the `backlog`. Absent while the edge sweeps nothing and never did.
+- **The heartbeat**: the same counters reach the server as `polling.sweep` on the edge's view (`GET /api/edges/{id}`), even on an edge that polls no device.
+- **The edge's metrics**: `seshat_edge_sweep_jobs`, `seshat_edge_sweep_probes_total{result="answered|silent|send_error"}`, `seshat_edge_sweep_refused_total{rule}`, `seshat_edge_sweep_dropped_total{reason="fenced|dropped|backlog"}`, `seshat_edge_sweep_backlog`.
+
+An edge of an earlier release drops such a probe without a trace, and a server of an earlier release ignores the error results of a newer edge (they are no evidence either way); the heartbeat block is ignored by it too.
+
 
 ## Edge HA
 

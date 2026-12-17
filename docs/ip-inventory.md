@@ -53,9 +53,17 @@ The VRF of a prefix is matched to the VRF of the site's polling scope by name: a
 
 ## Which prefixes are swept, and which addresses
 
+A monitored prefix that is swept can carry `warnings` (code and message):
+
+- `probe_errors`: the last probes could not be sent (see [The probe](#the-probe)).
+- `stalled`: it has a sweeper and no result came for more than its period and the hand-over hold, counted from when the sweeper took it or it was monitored again, whichever is later. Look at the sweeper's counters: the edge's status page for an edge, `sweeper` of `GET /api/inventory/status` for the server.
+- `site_default_server`: the server sweeps it only because nothing names the poller of its site (the site has no *Polled by* setting), on an instance that has edges. The message names the edges that hold the site, or says that none does (a site that is not the slug of a NetBox site, for instance). Setting the site's *Polled by*, to an edge, a group or the server, ends it. An instance without edges never gets it.
+
+ The listing, the summary and the MCP tools carry them too.
+
 A prefix that is refused stays in the list with a `refusal` that says why (`site_undecided`, `too_large`, `ipv6_too_large`, `too_fragmented`, `too_many_excludes`, `excluded_by_tag`, `gone`, `invalid_prefix`, `nothing_to_sweep`).
 
-- **A site is needed.** The site decides who polls it (below). It is the NetBox site, or `site_override` when an operator sets one. A prefix with neither is refused with `site_undecided`.
+- **A site is needed.** The site decides who polls it (below). It is the NetBox site's slug (the prefix's `site`, or its scope when the scope is a site), the same key the devices imported from NetBox, the edges and the per-site *Polled by* setting use; or `site_override` when an operator sets one (give the slug there too). A prefix with neither is refused with `site_undecided`. A prefix that an earlier release stored with the NetBox site's name gets the slug at the next import (one runs at every start), and keeps its monitoring, its settings, its results and any `site_override`. While servers of the earlier release and of this one share the database, each import writes the site its own way, so the site of a prefix (and who sweeps it) can switch between the name and the slug until every server runs this release.
 - **Leaf prefixes.** NetBox holds containers (a /16) and the prefixes under them. By default (`mode: leaf`) a container is not swept for its own range: the leaf prefixes under it are. Set `mode: range` on a container to sweep its whole range, children included (the addresses are probed once even if two prefixes cover them).
 - **Pieces and lists.** A job is sent to an edge as address blocks, skipped addresses and an exclude list, and an edge accepts at most 4,096 blocks, 8,192 skipped addresses and 256 exclude entries (the instance list and the prefix's own together) per prefix. A prefix that other, more specific monitored prefixes cut into more pieces than that is refused with `too_fragmented`, and one whose exclude lists come to more entries is refused with `too_many_excludes`; nothing is cut off silently. An edge is sent at most 2,000 prefixes: the lowest ids are sent, and `edge_jobs_dropped` of `GET /api/inventory/status` names each edge that is over and by how many (those prefixes are not swept until some are moved to another poller or turned off).
 - **Size.** At most 1,048,576 addresses per prefix. An IPv6 prefix is swept only when it is `SESHAT_INVENTORY_IPV6_MIN_LEN` (default 120) or longer: a /64 is never enumerated.
@@ -71,6 +79,8 @@ Every address of a swept prefix is probed once per period (default 24 hours; 6 t
 - **ICMP.** `icmp_count` echo requests (1 to 3, default 1), waiting up to `SESHAT_INVENTORY_TIMEOUT` (default 1 second) for the last reply.
 - **SNMP, only if enabled and the address answered.** With `snmp_identity` on for the prefix, an address that answered the echo gets one SNMP `GET` of `sysName.0`, `sysObjectID.0` and `sysDescr.0`, using the SNMP profile of the prefix's site (never for an address outside the profile's networks, and never for one that did not answer). It is off by default. Its outcome is kept per address: `ok`, `none` (no answer), `skipped` (no profile, or outside its networks) or `error`.
 - **Nothing on the receive path.** No probe, database read or NetBox call happens while an event is received or enriched.
+
+- **A probe that cannot be sent.** When the host refuses to send the echo (a firewall that drops the output on an interface, no ICMP socket, or any other send error; an unreachable network or host is not a send error: it counts as a lost echo, the address is silent), the address is not called silent: nothing was sent. The poller reports the error instead, and the prefix counts it: `probe_errors` (how many so far), `last_error`, `last_error_at` and `last_error_by` (the poller). While the last error is newer than the last probe that was sent, the prefix carries the warning `probe_errors` with the error; the Inventory page shows it on the prefix. When only some addresses of a prefix fail (one interface of two, say), the warning comes and goes as the probes of the failing and the working addresses alternate; `probe_errors` only grows, so a count that keeps rising is the steady sign.
 
 Probes that happen to be due while Seshat was not running, or while a prefix was changing hands, are not made up: the address is probed in its next period. A restart therefore does not probe the whole inventory at once.
 
@@ -103,6 +113,7 @@ A prefix is swept from where its site is polled, the same rule the Device Tracke
 - An edge that does not report the sweep capability (an older edge) is never given a sweep job. A prefix whose site is assigned to such an edge, or to a group with no member, has the sweeper `none`: nobody sweeps it, and the API says so rather than falling back to the server.
 - When several servers share a database, each sweeps the share of the addresses that its hash gives it.
 - Results carry the poller that made them; a result from anything but the current owner of the prefix is dropped (`seshat_inventory_dropped_total{reason="not_owner"}`).
+- An edge reports the probes it could not send and shows its sweep counters on its status page, in its heartbeat and in its metrics ([IP inventory sweep on an edge](edge.md#ip-inventory-sweep-on-an-edge)).
 
 ## Settings
 
@@ -128,10 +139,10 @@ All routes belong to the Device Tracker area: reading needs the area's read acce
 
 | Route | Purpose |
 |---|---|
-| `GET /api/inventory/status` | Whether it is on, the instance settings, the NetBox source and the last import, the number of prefixes by state, the address counts by class (monitored prefixes only), the sweeper's counters, the limits and `edge_jobs_dropped`. |
+| `GET /api/inventory/status` | Whether it is on, the instance settings, the NetBox source and the last import, the number of prefixes by state, the address counts by class (monitored prefixes only), the sweeper's counters (with `probe_errors` and `last_probe_error`), `probe_errors` (the probes that could not be sent, as the server's sweeper and the edges reported them to this node), the limits and `edge_jobs_dropped`. |
 | `GET /api/inventory/summary` | The classes in total and per monitored prefix: addresses, probed, answering, utilisation (the share of the prefix NetBox has records for), last probe and any refusal. |
 | `GET /api/inventory/prefixes` | The prefixes. Filters: `monitored`, `refused`, `vlan`, `vrf` (`vrf=` is the default VRF), `site`, `role`, `tenant`, `tag`, `kind` (`prefix` or `range`), `q` (text in the prefix), `include_gone`; paging with `limit` (1 to 1000, default 200) and `offset`. Answers `prefixes`, `total`, `limit`, `offset`. |
-| `GET /api/inventory/prefixes/{id}` | One prefix: the NetBox fields, the prefix's own `settings`, the `effective` ones, `monitor` and `monitor_by`, `can_monitor` and any `refusal`, `sweep_addresses`, the `sweeper`, and `counts` (addresses, probed, answering, silent, per class, last probe). |
+| `GET /api/inventory/prefixes/{id}` | One prefix: the NetBox fields, the prefix's own `settings`, the `effective` ones, `monitor` and `monitor_by`, `can_monitor` and any `refusal`, `sweep_addresses`, the `sweeper`, `counts` (addresses, probed, answering, silent, per class, last probe), the probes that could not be sent (`probe_errors`, `last_error`, `last_error_at`, `last_error_by`) and any `warnings`. |
 | `PATCH /api/inventory/prefixes/{id}` | Change `monitor`, `period_s`, `icmp_count`, `snmp_identity`, `silent_after`, `mode`, `site_override`, `exclude`, `rate`. A field that is absent stays; `null` puts it back to the default (for `monitor`: undecided). A value that is not valid is a 400 that names the field. |
 | `GET /api/inventory/prefixes/{id}/addresses` | The addresses of one prefix. |
 | `GET /api/inventory/addresses` | The addresses of all prefixes. Filters: `prefix_id`, `class`, `answered` (`false` means probed and silent), `probed`, `q` (address, name or NetBox device), `limit`, `offset`. |
@@ -154,7 +165,8 @@ Prometheus metrics (labels come from fixed sets, except the per-prefix class cou
 | `seshat_inventory_addresses` | `class` | Addresses by class, over the monitored prefixes (a prefix that is not monitored, or is gone from NetBox, is not counted). |
 | `seshat_inventory_prefix_addresses` | `prefix_id`, `prefix`, `vrf`, `class` | Addresses by class of each monitored prefix. |
 | `seshat_inventory_prefixes` | `state` | Prefixes: imported, monitored, refused. |
-| `seshat_inventory_probes_total` | `result` | Probes the server's own sweeper ran. |
+| `seshat_inventory_probes_total` | `result` | Probes the server's own sweeper ran (`answered`, `silent`, `send_error`: the echo could not be sent). |
+| `seshat_inventory_probe_errors_total` | | Probes whose echo could not be sent, as the server's sweeper and the edges reported them to this node. |
 | `seshat_inventory_identity_reads_total` | `result` | SNMP identity reads by outcome. |
 | `seshat_inventory_backlog` | | Addresses whose slot has come and that wait for the rate cap. |
 | `seshat_inventory_jobs` | | Prefix jobs the server sweeps itself. |

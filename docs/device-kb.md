@@ -85,9 +85,56 @@ per object, not one each, and their copies are one record: nodes on a shared dat
 written last, peers that replicate to each other merge the copies field by field. An object whose record
 an operator merged into another and that is imported again gets the same id back, and with it whatever
 per-device settings and location history were left under that id. Records made any other way (a stub from traffic, a device without an object
-number) keep a random id, and so do all records that exist already: an upgrade renames nothing and does
-not remove a duplicate an earlier release made. Two connectors that number the same device still reach
-one record only through the device's address, as before.
+number) keep a random id, and so do all records that exist already: an upgrade renames nothing. Two
+connectors that number the same device still reach one record only through the device's address, as before.
+
+#### Duplicates an earlier release made
+
+Releases before the derived id gave every record a random id, so nodes that imported one inventory at
+the same moment each made their own record of the same object, and a node of such a release still does
+during a rolling upgrade. Seshat folds those duplicates into one record, and only those:
+
+* Two records are folded only when both carry the **same object number of the same connector** in the
+  same site and VRF. An address, a serial or an SNMP engine id alone never folds anything (two gateway
+  objects that share a virtual address, stack members, placeholder serials stay apart).
+* Never when either record is **ignored**, and never when the two carry different object numbers for a
+  connector they both have (two objects of that inventory, whatever else they share). Names may differ:
+  the same object number is the same object, renamed in the inventory between imports.
+* The record kept is the one that carries **operator data** (a fact entered or adopted by an operator),
+  else the one whose id is the object's derived id, else the smaller id. That is a function of the two
+  records alone, so every node keeps the same one.
+* The other record's facts are merged into it the way replication merges two copies of one device (the
+  later observation of each field wins, address and name lists are unioned), except that a field either
+  record holds from an operator keeps the operator's value (the newer one when both do): a later inventory
+  observation never replaces a name, tags or custom fields an operator entered. The kept record is written
+  only when the merge changed it.
+* What the Device Tracker keeps under the id that goes moves to the kept one, once the store has removed
+  the row (never for a fold the store skipped): tracker settings and binding (the kept record's own win
+  where both have operator settings or a poller assignment; a kept row without any gives way to the other's), reachability,
+  location history, port-class observations, overrides and device selector (the kept record's own win
+  where both have one), resolved alerts and the open address bindings its ARP poll reported. An open alert
+  stays under the old id (its fingerprint names it) and resolves on its own; metric series and alert
+  evidence stay as they were written. A node that stopped between the store's fold and this move runs the
+  move again at its next start for the folds of the last week (it is idempotent).
+* The row of the record that goes is removed only while the kept record's row is stored, both rows
+  locked in one transaction, so two nodes that fold a pair at the same moment cannot remove both. The
+  fold is remembered (a tombstone), so a copy of the removed record that a node writes again later (its
+  copy had a change waiting, or it runs the previous release) is folded into the kept record again on
+  receipt instead of coming back.
+
+When: at start, in the background (once the Device Tracker's rekey is in place; without it nothing is folded), after a
+full re-read of the store, and whenever a record arrives from the shared database's change feed or from
+a replicating peer and another record holds the same object. A run is idempotent: the next one finds
+nothing. At start and after a full re-read the log says `kb: duplicate records of inventory objects folded` with
+the count (a fold on receipt logs at debug level); nodes that share a database each fold the same pairs
+the same way, so the count can appear on every node.
+
+Not folded: two **different connectors** that number the same device (a CSV import and NetBox, each
+node importing a different one first). The KB holds no reliable cross-reference between two
+connectors' numbering, and the shared address is exactly what must not fold on its own; when one record
+carries both connectors' numbers (an import found the device by address), that record is the cross-reference
+and a copy holding either number is folded with it. Otherwise merge the two by hand: Devices, **Merge**
+(`POST /api/devices/merge`), which moves the tracker data of the merged-away record as above.
 
 ### Inventory devices that change address
 
@@ -432,7 +479,8 @@ that records every operation. Try it on one device first.
 
 Devices, Unknown lists what no source has made known. **Adopt** makes a device known with facts
 you type (recorded as `manual`; they win over everything). **Merge** folds a device that reached
-Seshat under a second address into the one you already have (same site and VRF). **Ignore** sets
+Seshat under a second address into the one you already have (same site and VRF); the Device Tracker's
+data of the merged-away device moves with it. **Ignore** sets
 it aside without deleting it; it leaves the list, is never expired and shows as unknown on events.
 Each action is in the audit log. Operators and admins can review; administrators, and operators holding the `connectors` area, edit connectors (the address fields of a connector stay with administrators).
 
